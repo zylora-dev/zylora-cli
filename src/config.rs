@@ -93,6 +93,9 @@ pub struct FunctionConfig {
     /// `function` (default) or `container`.
     #[serde(default)]
     pub mode: Option<String>,
+    /// Dockerfile mode: path of the Dockerfile inside the project (default `Dockerfile`).
+    #[serde(default)]
+    pub dockerfile: Option<String>,
     /// Container mode: image to run as-is (e.g. `ghcr.io/ggml-org/llama.cpp:server-cuda`).
     #[serde(default)]
     pub image: Option<String>,
@@ -166,8 +169,7 @@ pub fn load_config() -> Result<CliConfig> {
 /// Save CLI config to `~/.zylora/config.toml`.
 pub fn save_config(config: &CliConfig) -> Result<()> {
     let dir = config_dir()?;
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("Failed to create {}", dir.display()))?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("Failed to create {}", dir.display()))?;
 
     let path = config_path()?;
     let contents = toml::to_string_pretty(config).context("Failed to serialize config")?;

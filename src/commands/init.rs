@@ -10,12 +10,25 @@ pub struct InitArgs {
     pub name: Option<String>,
 
     /// GPU type for the default function.
-    #[arg(long, default_value = "t4")]
+    #[arg(long, default_value = "l4")]
     pub gpu: String,
 
     /// Python entry point (e.g., main:handler).
     #[arg(long, default_value = "main:handler")]
     pub entry_point: String,
+
+    /// Container mode: run this public image as-is instead of a Python function
+    /// (e.g. ghcr.io/ggml-org/llama.cpp:server-cuda).
+    #[arg(long)]
+    pub image: Option<String>,
+
+    /// Dockerfile mode: build the Dockerfile in this project instead of running a Python function.
+    #[arg(long, conflicts_with = "image")]
+    pub dockerfile: bool,
+
+    /// Container mode: port the image listens on.
+    #[arg(long, default_value_t = 8080)]
+    pub port: u16,
 }
 
 pub async fn run(args: InitArgs) -> Result<()> {
@@ -41,8 +54,52 @@ pub async fn run(args: InitArgs) -> Result<()> {
         .unwrap_or_else(|| "python312".into());
 
     // Generate zylora.toml
-    let toml_content = format!(
-        r#"[project]
+    let toml_content = if args.dockerfile {
+        format!(
+            r#"[project]
+name = "{project_name}"
+
+[functions.{fn_name}]
+mode = "dockerfile"
+dockerfile = "Dockerfile"
+gpu_type = "{gpu}"
+port = {port}
+health_path = "/health"
+invoke_path = "/"
+timeout_seconds = 300
+min_instances = 0
+max_instances = 1
+"#,
+            fn_name = sanitize_name(&project_name),
+            gpu = args.gpu,
+            port = args.port,
+        )
+    } else if let Some(image) = &args.image {
+        format!(
+            r#"[project]
+name = "{project_name}"
+
+[functions.{fn_name}]
+mode = "container"
+image = "{image}"
+gpu_type = "{gpu}"
+port = {port}
+# Arguments passed to the image, e.g. for llama.cpp:
+# command = ["--hf-repo", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "--hf-file", "qwen2.5-0.5b-instruct-q4_k_m.gguf", "--host", "0.0.0.0", "--port", "8080", "-ngl", "99"]
+health_path = "/health"
+invoke_path = "/v1/chat/completions"
+model_cache = true
+timeout_seconds = 300
+min_instances = 0
+max_instances = 1
+"#,
+            fn_name = sanitize_name(&project_name),
+            gpu = args.gpu,
+            port = args.port,
+        )
+    } else {
+        format!(
+            r#"[project]
 name = "{project_name}"
 
 [functions.{fn_name}]
@@ -53,10 +110,27 @@ timeout_seconds = 300
 min_instances = 0
 max_instances = 10
 "#,
-        fn_name = sanitize_name(&project_name),
-        entry_point = args.entry_point,
-        gpu = args.gpu,
-    );
+            fn_name = sanitize_name(&project_name),
+            entry_point = args.entry_point,
+            gpu = args.gpu,
+        )
+    };
+
+    // A function needs code: give first-time users something that deploys as-is.
+    if args.dockerfile && !cwd.join("Dockerfile").exists() {
+        std::fs::write(
+            cwd.join("Dockerfile"),
+            "FROM python:3.12-slim\nWORKDIR /app\nCOPY . .\nEXPOSE 8080\nCMD [\"python\", \"-m\", \"http.server\", \"8080\"]\n",
+        )
+        .context("Failed to write Dockerfile")?;
+    }
+    if args.image.is_none() && !args.dockerfile && !cwd.join("main.py").exists() {
+        std::fs::write(
+            cwd.join("main.py"),
+            "def handler(name: str = \"world\") -> dict:\n    return {\"hello\": name}\n",
+        )
+        .context("Failed to write main.py")?;
+    }
 
     std::fs::write(cwd.join("zylora.toml"), &toml_content)
         .context("Failed to write zylora.toml")?;
@@ -82,7 +156,10 @@ build/
             .context("Failed to write .zyloraignore")?;
     }
 
-    println!("{}", style::success(&format!("Project initialized: {project_name}")));
+    println!(
+        "{}",
+        style::success(&format!("Project initialized: {project_name}"))
+    );
     println!();
     println!("Created:");
     println!("  zylora.toml     — project configuration");
@@ -93,7 +170,9 @@ build/
     println!("  2. Run `zy deploy` to deploy");
 
     if let Some(version) = &python_version {
-        let msg = if runtime == format!("python{version}") || runtime == format!("python3.{}", version.split('.').nth(1).unwrap_or("")) {
+        let msg = if runtime == format!("python{version}")
+            || runtime == format!("python3.{}", version.split('.').nth(1).unwrap_or(""))
+        {
             format!("  Detected Python {version}")
         } else {
             format!("  Detected Python {version} → using runtime {runtime} (latest supported)")
@@ -151,7 +230,13 @@ fn detect_python_version() -> Option<String> {
 fn sanitize_name(name: &str) -> String {
     name.to_lowercase()
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .trim_matches('-')
         .to_string()

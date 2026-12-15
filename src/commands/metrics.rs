@@ -37,27 +37,11 @@ impl std::fmt::Display for MetricsResponse {
         writeln!(f, "Period:   {}", self.period)?;
         writeln!(f)?;
         writeln!(f, "Invocations:     {}", self.invocations)?;
-        writeln!(
-            f,
-            "Latency (p50):   {:.0}ms",
-            self.p50_latency_ms
-        )?;
-        writeln!(
-            f,
-            "Latency (p95):   {:.0}ms",
-            self.p95_latency_ms
-        )?;
-        writeln!(
-            f,
-            "Latency (p99):   {:.0}ms",
-            self.p99_latency_ms
-        )?;
+        writeln!(f, "Latency (p50):   {:.0}ms", self.p50_latency_ms)?;
+        writeln!(f, "Latency (p95):   {:.0}ms", self.p95_latency_ms)?;
+        writeln!(f, "Latency (p99):   {:.0}ms", self.p99_latency_ms)?;
         writeln!(f, "Error rate:      {:.1}%", self.error_rate * 100.0)?;
-        writeln!(
-            f,
-            "Cold starts:     {:.1}%",
-            self.cold_start_pct * 100.0
-        )?;
+        writeln!(f, "Cold starts:     {:.1}%", self.cold_start_pct * 100.0)?;
         writeln!(
             f,
             "GPU utilization: {:.1}%",

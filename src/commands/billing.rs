@@ -53,7 +53,11 @@ impl std::fmt::Display for CreditsResponse {
         writeln!(
             f,
             "Auto-recharge: {}",
-            if self.auto_recharge_enabled { "on" } else { "off" }
+            if self.auto_recharge_enabled {
+                "on"
+            } else {
+                "off"
+            }
         )?;
         if self.auto_recharge_enabled {
             writeln!(
@@ -136,9 +140,7 @@ fn resolve_period(period: &str) -> Result<(String, String)> {
                 (now.year(), now.month() - 1)
             }
         }
-        other => bail!(
-            "Unsupported period '{other}'. Use 'current_month' or 'last_month'."
-        ),
+        other => bail!("Unsupported period '{other}'. Use 'current_month' or 'last_month'."),
     };
 
     let from = Utc

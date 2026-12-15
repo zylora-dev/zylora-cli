@@ -29,4 +29,3 @@ async fn run(cli: Cli) -> Result<()> {
 
     cli.execute().await
 }
-

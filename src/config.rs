@@ -87,7 +87,33 @@ pub struct FunctionDefaults {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FunctionConfig {
+    /// Python `module:function` (function mode). Not used in container mode.
+    #[serde(default)]
     pub entry_point: String,
+    /// `function` (default) or `container`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Dockerfile mode: path of the Dockerfile inside the project (default `Dockerfile`).
+    #[serde(default)]
+    pub dockerfile: Option<String>,
+    /// Container mode: image to run as-is (e.g. `ghcr.io/ggml-org/llama.cpp:server-cuda`).
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Container mode: port the image listens on (default 8080).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Container mode: arguments passed to the image.
+    #[serde(default)]
+    pub command: Vec<String>,
+    /// Container mode: readiness path (default `/health`).
+    #[serde(default)]
+    pub health_path: Option<String>,
+    /// Container mode: path invocations are forwarded to (default `/`).
+    #[serde(default)]
+    pub invoke_path: Option<String>,
+    /// Container mode: keep downloaded model files between cold starts.
+    #[serde(default)]
+    pub model_cache: bool,
     pub gpu_type: String,
 
     #[serde(default)]
@@ -143,8 +169,7 @@ pub fn load_config() -> Result<CliConfig> {
 /// Save CLI config to `~/.zylora/config.toml`.
 pub fn save_config(config: &CliConfig) -> Result<()> {
     let dir = config_dir()?;
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("Failed to create {}", dir.display()))?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("Failed to create {}", dir.display()))?;
 
     let path = config_path()?;
     let contents = toml::to_string_pretty(config).context("Failed to serialize config")?;
@@ -156,9 +181,11 @@ pub fn save_config(config: &CliConfig) -> Result<()> {
 /// Get the stored auth token, or error if not logged in.
 pub fn require_token() -> Result<String> {
     // Check env var first (for CI/CD)
-    if let Ok(token) = std::env::var("ZYLORA_TOKEN") {
-        if !token.is_empty() {
-            return Ok(token);
+    for name in ["ZYLORA_TOKEN", "ZYLORA_API_KEY"] {
+        if let Ok(token) = std::env::var(name) {
+            if !token.is_empty() {
+                return Ok(token);
+            }
         }
     }
 
@@ -181,7 +208,7 @@ pub fn load_project_config() -> Result<ProjectConfig> {
 }
 
 /// Walk up directories to find `zylora.toml`.
-fn find_project_file() -> Result<PathBuf> {
+pub fn find_project_file() -> Result<PathBuf> {
     let mut dir = std::env::current_dir().context("Cannot determine current directory")?;
     loop {
         let candidate = dir.join("zylora.toml");

@@ -2,6 +2,7 @@ pub mod auth;
 pub mod billing;
 pub mod deploy;
 pub mod deployments;
+pub mod doctor;
 pub mod functions;
 pub mod init;
 pub mod invoke;
@@ -53,6 +54,9 @@ pub enum Command {
 
     /// Show current user, organization, and plan.
     Whoami,
+
+    /// Check your login, project file and plan limits before deploying.
+    Doctor,
 
     /// Initialize a new Zylora project in the current directory.
     Init(init::InitArgs),
@@ -107,6 +111,7 @@ impl Cli {
             Command::Login => auth::login().await,
             Command::Logout => auth::logout(),
             Command::Whoami => auth::whoami(format).await,
+            Command::Doctor => doctor::run().await,
             Command::Init(args) => init::run(args).await,
             Command::Deploy(args) => deploy::run(args, format).await,
             Command::Invoke(args) => invoke::run(args, format).await,

@@ -1,0 +1,177 @@
+//! `zy doctor` — checks the setup before a deploy fails for a reason that is easy to fix.
+
+use anyhow::{Result, bail};
+
+use crate::client::ApiClient;
+use crate::config::{self, FunctionConfig};
+
+struct Report {
+    problems: usize,
+}
+
+impl Report {
+    fn ok(msg: &str) {
+        println!("  ok   {msg}");
+    }
+    fn warn(msg: &str) {
+        println!("  warn {msg}");
+    }
+    fn fail(&mut self, msg: &str) {
+        self.problems += 1;
+        println!("  FAIL {msg}");
+    }
+}
+
+pub async fn run() -> Result<()> {
+    let mut report = Report { problems: 0 };
+
+    println!("Account");
+    let client = match config::require_token().and_then(ApiClient::new) {
+        Ok(client) => Some(client),
+        Err(_) => {
+            report.fail("not logged in: run `zy login`");
+            None
+        }
+    };
+    let mut limits: Option<serde_json::Value> = None;
+    if let Some(client) = &client {
+        match client.get::<serde_json::Value>("/v1/auth/me").await {
+            Ok(_) => Report::ok(&format!(
+                "signed in, API reachable at {}",
+                client.base_url()
+            )),
+            Err(e) => report.fail(&format!("API call failed: {e}")),
+        }
+        if let Ok(plan) = client.get::<serde_json::Value>("/v1/billing/plan").await {
+            if let Some(tier) = plan.get("tier").and_then(|v| v.as_str()) {
+                Report::ok(&format!("plan: {tier}"));
+            }
+            limits = plan.get("limits").cloned();
+        }
+    }
+
+    println!("Project");
+    let project = match config::load_project_config() {
+        Ok(project) => {
+            Report::ok(&format!(
+                "zylora.toml found (project {})",
+                project.project.name
+            ));
+            Some(project)
+        }
+        Err(e) => {
+            report.fail(&format!("{e}"));
+            None
+        }
+    };
+
+    if let Some(project) = project {
+        let dir = config::find_project_file()
+            .ok()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        if project.functions.is_empty() {
+            report.fail("no [functions.*] section in zylora.toml");
+        }
+        let mut names: Vec<_> = project.functions.keys().collect();
+        names.sort();
+        for name in names {
+            println!("Function {name}");
+            check_function(&mut report, &dir, &project.functions[name], limits.as_ref());
+        }
+    }
+
+    if report.problems > 0 {
+        bail!("{} problem(s) found", report.problems);
+    }
+    println!("\nAll checks passed.");
+    Ok(())
+}
+
+fn check_function(
+    report: &mut Report,
+    dir: &std::path::Path,
+    f: &FunctionConfig,
+    limits: Option<&serde_json::Value>,
+) {
+    let mode = f.mode.as_deref().unwrap_or("function");
+    match mode {
+        "function" => match f.entry_point.split_once(':') {
+            Some((module, func)) if !module.is_empty() && !func.is_empty() => {
+                let file = dir.join(format!("{}.py", module.replace('.', "/")));
+                if file.exists() {
+                    let source = std::fs::read_to_string(&file).unwrap_or_default();
+                    if source.contains(&format!("def {func}")) {
+                        Report::ok(&format!("entry point {} found", f.entry_point));
+                    } else {
+                        report.fail(&format!(
+                            "entry point {}: no `def {func}` in {}",
+                            f.entry_point,
+                            file.display()
+                        ));
+                    }
+                } else {
+                    report.fail(&format!(
+                        "entry point {}: {} does not exist",
+                        f.entry_point,
+                        file.display()
+                    ));
+                }
+            }
+            _ => report.fail("entry_point must look like `main:handler`"),
+        },
+        "container" => {
+            if f.image.as_deref().unwrap_or("").is_empty() {
+                report.fail("mode = \"container\" needs `image`");
+            } else {
+                Report::ok("image set");
+            }
+        }
+        "dockerfile" => {
+            let name = f.dockerfile.as_deref().unwrap_or("Dockerfile");
+            if dir.join(name).exists() {
+                Report::ok(&format!("{name} found"));
+            } else {
+                report.fail(&format!("{name} not found in the project"));
+            }
+        }
+        other => report.fail(&format!(
+            "unknown mode \"{other}\" (function, container, dockerfile)"
+        )),
+    }
+
+    let Some(limits) = limits else {
+        Report::warn("plan limits unavailable; skipped plan checks");
+        return;
+    };
+    let allowed = limits
+        .get("gpus")
+        .and_then(|v| v.as_array())
+        .map(|g| g.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if allowed.contains(&f.gpu_type.as_str()) {
+        Report::ok(&format!("GPU {} is included in your plan", f.gpu_type));
+    } else {
+        report.fail(&format!(
+            "GPU {} is not in your plan (allowed: {})",
+            f.gpu_type,
+            allowed.join(", ")
+        ));
+    }
+    if let (Some(timeout), Some(max)) = (
+        f.timeout_seconds,
+        limits.get("max_timeout_seconds").and_then(|v| v.as_u64()),
+    ) {
+        if u64::from(timeout) > max {
+            report.fail(&format!(
+                "timeout_seconds {timeout} is above your plan's {max}"
+            ));
+        }
+    }
+    if mode != "function" && limits.get("custom_images").and_then(|v| v.as_bool()) == Some(false) {
+        report.fail(&format!("{mode} mode is not included in your plan"));
+    }
+    if f.model_cache && limits.get("model_cache").and_then(|v| v.as_bool()) == Some(false) {
+        report.fail("model_cache is not included in your plan");
+    }
+}

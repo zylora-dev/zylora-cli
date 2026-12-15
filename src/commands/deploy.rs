@@ -60,19 +60,37 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     let (fn_name, fn_config) = resolve_function(&project, args.function.as_deref())?;
 
     let gpu_type = args.gpu.as_deref().unwrap_or(&fn_config.gpu_type);
-    let timeout = args.timeout.unwrap_or(
-        fn_config.timeout_seconds.unwrap_or(300),
-    );
+    let timeout = args
+        .timeout
+        .unwrap_or(fn_config.timeout_seconds.unwrap_or(300));
 
     let spinner = style::spinner();
     spinner.set_message(format!("Bundling {fn_name}..."));
 
-    // Bundle the project source
-    let bundle = bundle_project()?;
+    let mode = fn_config.mode.as_deref().unwrap_or("function");
+    if !matches!(mode, "function" | "container" | "dockerfile") {
+        anyhow::bail!(
+            "Unknown mode \"{mode}\" for '{fn_name}' (expected function, container or dockerfile)"
+        );
+    }
+    let is_container = mode == "container";
+    let is_dockerfile = mode == "dockerfile";
+    if is_container && fn_config.image.as_deref().unwrap_or("").is_empty() {
+        anyhow::bail!(
+            "Function '{fn_name}' has mode = \"container\" but no `image` in zylora.toml"
+        );
+    }
+
+    // Bundle the project source (container mode runs a published image: nothing to upload)
+    let bundle = if is_container {
+        Vec::new()
+    } else {
+        bundle_project()?
+    };
     spinner.set_message("Uploading...");
 
     // Upload as multipart form
-    let form = reqwest::multipart::Form::new()
+    let mut form = reqwest::multipart::Form::new()
         .text("name", fn_name.clone())
         .text("entry_point", fn_config.entry_point.clone())
         .text("gpu_type", gpu_type.to_string())
@@ -83,21 +101,48 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
                 .or(fn_config.min_instances)
                 .unwrap_or(0)
                 .to_string(),
-        )
-        .part(
+        );
+    if is_container || is_dockerfile {
+        form = form
+            .text("mode", mode.to_string())
+            .text("port", fn_config.port.unwrap_or(8080).to_string())
+            .text("command", serde_json::to_string(&fn_config.command)?)
+            .text("model_cache", fn_config.model_cache.to_string());
+        if let Some(path) = &fn_config.health_path {
+            form = form.text("health_path", path.clone());
+        }
+        if let Some(path) = &fn_config.invoke_path {
+            form = form.text("invoke_path", path.clone());
+        }
+        if is_container {
+            form = form.text("image", fn_config.image.clone().unwrap_or_default());
+        } else {
+            form = form.text(
+                "dockerfile",
+                fn_config
+                    .dockerfile
+                    .clone()
+                    .unwrap_or_else(|| "Dockerfile".to_string()),
+            );
+        }
+    }
+    if !is_container {
+        form = form.part(
             "bundle",
             reqwest::multipart::Part::bytes(bundle)
                 .file_name("bundle.tar.gz")
                 .mime_str("application/gzip")?,
         );
+    }
+    if !fn_config.env.is_empty() {
+        form = form.text("environment", serde_json::to_string(&fn_config.env)?);
+    }
 
     let deploy_resp: serde_json::Value = client
         .upload(&format!("/v1/functions/{fn_name}/deploy"), form)
         .await?;
 
-    let deployment_id = deploy_resp["deployment_id"]
-        .as_str()
-        .unwrap_or("unknown");
+    let deployment_id = deploy_resp["deployment_id"].as_str().unwrap_or("unknown");
 
     spinner.finish_and_clear();
     println!("{}", style::dim("Build logs:"));
@@ -105,10 +150,43 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     // Stream build logs via SSE
     stream_build_logs(&client, deployment_id).await?;
 
-    // Fetch final deployment state
-    let result: DeployResponse = client
-        .get(&format!("/v1/deployments/{deployment_id}"))
-        .await?;
+    // Wait for the deployment to settle (Dockerfile builds take minutes).
+    let wait_started = std::time::Instant::now();
+    let mut last_status = String::new();
+    let result: DeployResponse = loop {
+        let current: DeployResponse = client
+            .get(&format!("/v1/deployments/{deployment_id}"))
+            .await?;
+        if current.status != last_status {
+            println!("{}", style::dim(&format!("  status: {}", current.status)));
+            last_status = current.status.clone();
+        }
+        if !matches!(
+            current.status.as_str(),
+            "queued" | "building" | "pushing" | "deploying"
+        ) {
+            break current;
+        }
+        if wait_started.elapsed() > std::time::Duration::from_secs(30 * 60) {
+            println!(
+                "{}",
+                style::warning("Still building after 30 minutes; check `zy deployments` later.")
+            );
+            break current;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    };
+    if result.status == "failed" {
+        if let Ok(logs) = client
+            .get::<serde_json::Value>(&format!("/v1/deployments/{deployment_id}/logs"))
+            .await
+        {
+            if let Some(text) = logs["logs"].as_str().filter(|t| !t.is_empty()) {
+                println!("{}", style::dim("Build output:"));
+                println!("{text}");
+            }
+        }
+    }
 
     match format {
         OutputFormat::Table => {
@@ -124,10 +202,7 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
             } else {
                 println!(
                     "{}",
-                    style::warning(&format!(
-                        "Deployment {}: {}",
-                        deployment_id, result.status
-                    ))
+                    style::warning(&format!("Deployment {}: {}", deployment_id, result.status))
                 );
             }
         }
@@ -171,8 +246,8 @@ fn resolve_function<'a>(
 
 /// Bundle the current project directory into a tar.gz byte vector.
 fn bundle_project() -> Result<Vec<u8>> {
-    use flate2::write::GzEncoder;
     use flate2::Compression;
+    use flate2::write::GzEncoder;
 
     let cwd = std::env::current_dir()?;
     let ignore_patterns = load_ignore_patterns(&cwd);
@@ -275,7 +350,10 @@ async fn stream_build_logs(client: &ApiClient, deployment_id: &str) -> Result<()
         Ok(r) if r.status().is_success() => r,
         _ => {
             // SSE not available — fall back to polling
-            println!("{}", style::dim("  (build log streaming not available — waiting for completion)"));
+            println!(
+                "{}",
+                style::dim("  (build log streaming not available — waiting for completion)")
+            );
             return Ok(());
         }
     };

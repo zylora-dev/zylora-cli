@@ -181,9 +181,11 @@ pub fn save_config(config: &CliConfig) -> Result<()> {
 /// Get the stored auth token, or error if not logged in.
 pub fn require_token() -> Result<String> {
     // Check env var first (for CI/CD)
-    if let Ok(token) = std::env::var("ZYLORA_TOKEN") {
-        if !token.is_empty() {
-            return Ok(token);
+    for name in ["ZYLORA_TOKEN", "ZYLORA_API_KEY"] {
+        if let Ok(token) = std::env::var(name) {
+            if !token.is_empty() {
+                return Ok(token);
+            }
         }
     }
 

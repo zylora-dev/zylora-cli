@@ -87,7 +87,30 @@ pub struct FunctionDefaults {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FunctionConfig {
+    /// Python `module:function` (function mode). Not used in container mode.
+    #[serde(default)]
     pub entry_point: String,
+    /// `function` (default) or `container`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Container mode: image to run as-is (e.g. `ghcr.io/ggml-org/llama.cpp:server-cuda`).
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Container mode: port the image listens on (default 8080).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Container mode: arguments passed to the image.
+    #[serde(default)]
+    pub command: Vec<String>,
+    /// Container mode: readiness path (default `/health`).
+    #[serde(default)]
+    pub health_path: Option<String>,
+    /// Container mode: path invocations are forwarded to (default `/`).
+    #[serde(default)]
+    pub invoke_path: Option<String>,
+    /// Container mode: keep downloaded model files between cold starts.
+    #[serde(default)]
+    pub model_cache: bool,
     pub gpu_type: String,
 
     #[serde(default)]

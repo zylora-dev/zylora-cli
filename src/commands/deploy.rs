@@ -67,12 +67,17 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     let spinner = style::spinner();
     spinner.set_message(format!("Bundling {fn_name}..."));
 
-    // Bundle the project source
-    let bundle = bundle_project()?;
+    let is_container = fn_config.mode.as_deref() == Some("container");
+    if is_container && fn_config.image.as_deref().unwrap_or("").is_empty() {
+        anyhow::bail!("Function '{fn_name}' has mode = \"container\" but no `image` in zylora.toml");
+    }
+
+    // Bundle the project source (container mode runs a published image: nothing to upload)
+    let bundle = if is_container { Vec::new() } else { bundle_project()? };
     spinner.set_message("Uploading...");
 
     // Upload as multipart form
-    let form = reqwest::multipart::Form::new()
+    let mut form = reqwest::multipart::Form::new()
         .text("name", fn_name.clone())
         .text("entry_point", fn_config.entry_point.clone())
         .text("gpu_type", gpu_type.to_string())
@@ -84,12 +89,31 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
                 .unwrap_or(0)
                 .to_string(),
         )
-        .part(
+        ;
+    if is_container {
+        form = form
+            .text("mode", "container")
+            .text("image", fn_config.image.clone().unwrap_or_default())
+            .text("port", fn_config.port.unwrap_or(8080).to_string())
+            .text("command", serde_json::to_string(&fn_config.command)?)
+            .text("model_cache", fn_config.model_cache.to_string());
+        if let Some(path) = &fn_config.health_path {
+            form = form.text("health_path", path.clone());
+        }
+        if let Some(path) = &fn_config.invoke_path {
+            form = form.text("invoke_path", path.clone());
+        }
+    } else {
+        form = form.part(
             "bundle",
             reqwest::multipart::Part::bytes(bundle)
                 .file_name("bundle.tar.gz")
                 .mime_str("application/gzip")?,
         );
+    }
+    if !fn_config.env.is_empty() {
+        form = form.text("environment", serde_json::to_string(&fn_config.env)?);
+    }
 
     let deploy_resp: serde_json::Value = client
         .upload(&format!("/v1/functions/{fn_name}/deploy"), form)

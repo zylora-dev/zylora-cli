@@ -35,7 +35,7 @@ impl ApiClient {
         let base_url = std::env::var("ZYLORA_API_URL").unwrap_or_else(|_| DEFAULT_API_URL.into());
         let client = Client::builder()
             .default_headers(Self::default_headers(&token)?)
-            .timeout(std::time::Duration::from_secs(300))
+            .timeout(std::time::Duration::from_secs(900))
             .build()
             .context("Failed to initialize HTTP client")?;
 

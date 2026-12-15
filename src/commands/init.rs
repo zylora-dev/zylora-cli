@@ -16,6 +16,15 @@ pub struct InitArgs {
     /// Python entry point (e.g., main:handler).
     #[arg(long, default_value = "main:handler")]
     pub entry_point: String,
+
+    /// Container mode: run this public image as-is instead of a Python function
+    /// (e.g. ghcr.io/ggml-org/llama.cpp:server-cuda).
+    #[arg(long)]
+    pub image: Option<String>,
+
+    /// Container mode: port the image listens on.
+    #[arg(long, default_value_t = 8080)]
+    pub port: u16,
 }
 
 pub async fn run(args: InitArgs) -> Result<()> {
@@ -41,7 +50,31 @@ pub async fn run(args: InitArgs) -> Result<()> {
         .unwrap_or_else(|| "python312".into());
 
     // Generate zylora.toml
-    let toml_content = format!(
+    let toml_content = if let Some(image) = &args.image {
+        format!(
+            r#"[project]
+name = "{project_name}"
+
+[functions.{fn_name}]
+mode = "container"
+image = "{image}"
+gpu_type = "{gpu}"
+port = {port}
+# Arguments passed to the image, e.g. for llama.cpp:
+# command = ["--hf-repo", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "--hf-file", "qwen2.5-0.5b-instruct-q4_k_m.gguf", "--host", "0.0.0.0", "--port", "8080", "-ngl", "99"]
+health_path = "/health"
+invoke_path = "/v1/chat/completions"
+model_cache = true
+timeout_seconds = 300
+min_instances = 0
+max_instances = 1
+"#,
+            fn_name = sanitize_name(&project_name),
+            gpu = args.gpu,
+            port = args.port,
+        )
+    } else {
+        format!(
         r#"[project]
 name = "{project_name}"
 
@@ -56,7 +89,17 @@ max_instances = 10
         fn_name = sanitize_name(&project_name),
         entry_point = args.entry_point,
         gpu = args.gpu,
-    );
+    )
+    };
+
+    // A function needs code: give first-time users something that deploys as-is.
+    if args.image.is_none() && !cwd.join("main.py").exists() {
+        std::fs::write(
+            cwd.join("main.py"),
+            "def handler(name: str = \"world\") -> dict:\n    return {\"hello\": name}\n",
+        )
+        .context("Failed to write main.py")?;
+    }
 
     std::fs::write(cwd.join("zylora.toml"), &toml_content)
         .context("Failed to write zylora.toml")?;

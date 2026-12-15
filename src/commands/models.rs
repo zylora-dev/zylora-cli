@@ -100,9 +100,7 @@ pub async fn run(cmd: ModelsCommand, format: OutputFormat, yes: bool) -> Result<
         ModelsCommand::Push { path, name } => push(&client, &path, &name).await,
         ModelsCommand::List => list(&client, format).await,
         ModelsCommand::Versions { name } => versions(&client, &name, format).await,
-        ModelsCommand::Promote { target, traffic } => {
-            promote(&client, &target, traffic, yes).await
-        }
+        ModelsCommand::Promote { target, traffic } => promote(&client, &target, traffic, yes).await,
         ModelsCommand::Download { target, output } => {
             download(&client, &target, output.as_deref()).await
         }
@@ -168,7 +166,10 @@ async fn push(client: &ApiClient, path: &str, name: &str) -> Result<()> {
         .sum();
 
     if upload_count == 0 {
-        println!("{}", style::dim("All blobs already uploaded — creating version."));
+        println!(
+            "{}",
+            style::dim("All blobs already uploaded — creating version.")
+        );
     } else {
         println!(
             "Uploading {} new files ({:.1} GB)...",
@@ -242,9 +243,7 @@ async fn promote(client: &ApiClient, target: &str, traffic: u8, yes: bool) -> Re
 
     if !yes {
         let confirm = dialoguer::Confirm::new()
-            .with_prompt(format!(
-                "Set {name}:{version} to {traffic}% traffic?"
-            ))
+            .with_prompt(format!("Set {name}:{version} to {traffic}% traffic?"))
             .default(true)
             .interact()
             .unwrap_or(false);
@@ -352,10 +351,7 @@ fn scan_dir_recursive(
             .to_string_lossy()
             .replace('\\', "/");
 
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
+        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
         let is_model = MODEL_EXTENSIONS.iter().any(|ext| file_name.ends_with(ext));
         let is_meta = META_FILES.contains(&file_name);
@@ -375,8 +371,8 @@ fn scan_dir_recursive(
 fn sha256_file(path: &std::path::Path) -> Result<String> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(path)
-        .with_context(|| format!("Cannot open {}", path.display()))?;
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 8192];
     loop {

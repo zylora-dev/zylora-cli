@@ -23,7 +23,10 @@ pub async fn login() -> Result<()> {
 
     let auth_url = format!("https://app.zylora.dev/cli-auth?port={port}");
     println!("Opening browser for authentication...");
-    println!("{}", style::dim(&format!("If it doesn't open, visit: {auth_url}")));
+    println!(
+        "{}",
+        style::dim(&format!("If it doesn't open, visit: {auth_url}"))
+    );
 
     open::that(&auth_url).context("Failed to open browser")?;
 
@@ -31,13 +34,10 @@ pub async fn login() -> Result<()> {
     spinner.set_message("Waiting for authentication...");
 
     // Accept one connection — the callback from the browser (5-minute timeout)
-    let (stream, _) = tokio::time::timeout(
-        std::time::Duration::from_secs(300),
-        listener.accept(),
-    )
-    .await
-    .context("Authentication timed out after 5 minutes")?
-    .context("Callback connection failed")?;
+    let (stream, _) = tokio::time::timeout(std::time::Duration::from_secs(300), listener.accept())
+        .await
+        .context("Authentication timed out after 5 minutes")?
+        .context("Callback connection failed")?;
     spinner.finish_and_clear();
 
     // Read the HTTP request
@@ -51,9 +51,7 @@ pub async fn login() -> Result<()> {
         .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|path| {
-            url_query_param(path, "token")
-        })
+        .and_then(|path| url_query_param(path, "token"))
         .context("No token received in callback")?;
 
     // Send HTTP response to browser
@@ -120,11 +118,7 @@ struct WhoamiResponse {
 impl std::fmt::Display for WhoamiResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "Email: {}", self.email)?;
-        writeln!(
-            f,
-            "Plan:  {}",
-            self.plan.as_deref().unwrap_or("free")
-        )?;
+        writeln!(f, "Plan:  {}", self.plan.as_deref().unwrap_or("free"))?;
         if let Some(ref org) = self.org {
             writeln!(f, "Org:   {org}")?;
         }

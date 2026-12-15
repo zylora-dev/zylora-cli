@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, USER_AGENT};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use reqwest::{Client, Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
@@ -27,6 +27,8 @@ struct ErrorBody {
     message: String,
     #[serde(default)]
     request_id: Option<String>,
+    #[serde(default)]
+    hint: Option<String>,
 }
 
 impl ApiClient {
@@ -117,11 +119,7 @@ impl ApiClient {
     }
 
     /// POST that returns no body (204-style).
-    pub async fn post_no_response<B: serde::Serialize>(
-        &self,
-        path: &str,
-        body: &B,
-    ) -> Result<()> {
+    pub async fn post_no_response<B: serde::Serialize>(&self, path: &str, body: &B) -> Result<()> {
         let resp = self.request(Method::POST, path, Some(body)).await?;
         self.check_status(resp).await
     }
@@ -144,11 +142,7 @@ impl ApiClient {
     }
 
     /// Raw POST returning the response (for SSE streaming etc.).
-    pub async fn post_raw<B: serde::Serialize>(
-        &self,
-        path: &str,
-        body: &B,
-    ) -> Result<Response> {
+    pub async fn post_raw<B: serde::Serialize>(&self, path: &str, body: &B) -> Result<Response> {
         self.request(Method::POST, path, Some(body)).await
     }
 
@@ -214,6 +208,7 @@ impl ApiClient {
                 status: status.as_u16(),
                 code: envelope.error.code,
                 message: envelope.error.message,
+                hint: envelope.error.hint,
                 request_id: request_id.or(envelope.error.request_id),
             })
             .into();
@@ -223,6 +218,7 @@ impl ApiClient {
             status: status.as_u16(),
             code: "unknown".into(),
             message: format!("HTTP {status}"),
+            hint: None,
             request_id,
         })
         .into()

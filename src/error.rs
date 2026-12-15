@@ -27,6 +27,7 @@ pub struct ApiErrorDetail {
     pub status: u16,
     pub code: String,
     pub message: String,
+    pub hint: Option<String>,
     pub request_id: Option<String>,
 }
 
@@ -35,6 +36,9 @@ impl std::fmt::Display for ApiErrorDetail {
         write!(f, "{} ({})", self.message, self.status)?;
         if let Some(ref rid) = self.request_id {
             write!(f, " [request_id: {rid}]")?;
+        }
+        if let Some(ref hint) = self.hint {
+            write!(f, "\n  Next step: {hint}")?;
         }
         Ok(())
     }

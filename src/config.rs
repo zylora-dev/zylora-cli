@@ -206,7 +206,7 @@ pub fn load_project_config() -> Result<ProjectConfig> {
 }
 
 /// Walk up directories to find `zylora.toml`.
-fn find_project_file() -> Result<PathBuf> {
+pub fn find_project_file() -> Result<PathBuf> {
     let mut dir = std::env::current_dir().context("Cannot determine current directory")?;
     loop {
         let candidate = dir.join("zylora.toml");

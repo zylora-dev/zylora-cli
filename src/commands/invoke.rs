@@ -35,13 +35,17 @@ pub struct LogsArgs {
     #[arg(long, default_value = "1h")]
     pub since: String,
 
-    /// Filter by log level.
+    /// Only show failed runs (`--level error`).
     #[arg(long)]
     pub level: Option<String>,
 
-    /// Filter by deployment version.
+    /// Keep watching for new runs.
+    #[arg(long, short = 'f')]
+    pub follow: bool,
+
+    /// Show the newest deployment's build output instead of runs.
     #[arg(long)]
-    pub deployment: Option<String>,
+    pub build: bool,
 }
 
 #[derive(Debug, Deserialize, serde::Serialize)]
@@ -84,10 +88,7 @@ pub async fn run(args: InvokeArgs, format: OutputFormat) -> Result<()> {
     spinner.set_message(format!("Invoking {}...", args.function));
 
     let resp: InvokeResponse = client
-        .post(
-            &format!("/v1/functions/{}/invoke", args.function),
-            &input,
-        )
+        .post(&format!("/v1/functions/{}/invoke", args.function), &input)
         .await?;
 
     spinner.finish_and_clear();
@@ -96,7 +97,11 @@ pub async fn run(args: InvokeArgs, format: OutputFormat) -> Result<()> {
         OutputFormat::Table => {
             println!("{}", serde_json::to_string_pretty(&resp.output)?);
             if let Some(ms) = resp.duration_ms {
-                let cold = if resp.cold_start.unwrap_or(false) { " | cold start" } else { "" };
+                let cold = if resp.cold_start.unwrap_or(false) {
+                    " | cold start"
+                } else {
+                    ""
+                };
                 println!(
                     "{}",
                     style::dim(&format!(
@@ -130,7 +135,10 @@ async fn invoke_async(
 
     match format {
         OutputFormat::Table => {
-            println!("{}", style::success(&format!("Job submitted: {}", resp.job_id)));
+            println!(
+                "{}",
+                style::success(&format!("Job submitted: {}", resp.job_id))
+            );
         }
         _ => {
             crate::output::print_json(&serde_json::to_value(&resp)?, format)?;
@@ -147,10 +155,7 @@ async fn invoke_stream(
     input: &serde_json::Value,
 ) -> Result<()> {
     let resp = client
-        .post_raw(
-            &format!("/v1/functions/{function}/invoke/stream"),
-            input,
-        )
+        .post_raw(&format!("/v1/functions/{function}/invoke/stream"), input)
         .await?;
 
     if !resp.status().is_success() {
@@ -221,99 +226,138 @@ fn atty_is_not_terminal() -> bool {
 
 // ── zy logs ──────────────────────────────────────────────────────────────────
 
+/// Parse `30m`, `1h` or `2d` into a duration; anything else shows everything.
+fn parse_since(value: &str) -> Option<chrono::Duration> {
+    let (digits, unit) = value.split_at(value.len().checked_sub(1)?);
+    let n: i64 = digits.parse().ok()?;
+    match unit {
+        "m" => Some(chrono::Duration::minutes(n)),
+        "h" => Some(chrono::Duration::hours(n)),
+        "d" => Some(chrono::Duration::days(n)),
+        _ => None,
+    }
+}
+
+fn print_run(run: &serde_json::Value) {
+    let text = |key: &str| run.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    let status = text("status");
+    let styled = match status {
+        "completed" => console::style(status).green().to_string(),
+        "failed" | "timeout" => console::style(status).red().to_string(),
+        _ => console::style(status).yellow().to_string(),
+    };
+    let ms = run.get("duration_ms").and_then(serde_json::Value::as_u64);
+    let mut line = format!(
+        "{} {} {}",
+        text("created_at"),
+        text("id").get(..8).unwrap_or(""),
+        styled
+    );
+    if let Some(ms) = ms {
+        line.push_str(&format!(" {ms}ms"));
+    }
+    if run.get("cold_start").and_then(serde_json::Value::as_bool) == Some(true) {
+        line.push_str(" cold-start");
+    }
+    println!("{line}");
+    let message = text("error_message");
+    if !message.is_empty() {
+        println!("    {}: {message}", text("error_code"));
+    }
+}
+
 pub async fn logs(args: LogsArgs) -> Result<()> {
     let token = config::require_token()?;
     let client = ApiClient::new(token)?;
+    let path = format!("/v1/functions/{}/logs", args.function);
+    let cutoff = parse_since(&args.since).map(|d| chrono::Utc::now() - d);
 
-    let url = format!(
-        "{}/v1/functions/{}/logs/stream",
-        client.base_url(),
-        args.function
-    );
-
-    println!(
-        "{}",
-        style::dim(&format!(
-            "Tailing logs for {} (since {})...",
-            args.function, args.since
-        ))
-    );
-
-    let mut query_parts = vec![format!("since={}", args.since)];
-    if let Some(ref level) = args.level {
-        query_parts.push(format!("level={level}"));
-    }
-    if let Some(ref dep) = args.deployment {
-        query_parts.push(format!("deployment={dep}"));
-    }
-    let query_string = query_parts.join("&");
-    let full_url = format!("{url}?{query_string}");
-
-    let resp = reqwest::Client::new()
-        .get(&full_url)
-        .bearer_auth(client.token())
-        .header("Accept", "text/event-stream")
-        .send()
-        .await
-        .context("Failed to connect to log stream")?;
-
-    if !resp.status().is_success() {
-        anyhow::bail!("Log stream failed: HTTP {}", resp.status());
+    if args.build {
+        return print_build_log(&client, &args.function).await;
     }
 
-    let mut stream = resp.bytes_stream();
-    let mut buffer = String::new();
-
-    while let Some(chunk_result) = stream.next().await {
-        let chunk = chunk_result.context("Stream read error")?;
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
-
-        while let Some(pos) = buffer.find("\n\n") {
-            let event = buffer[..pos].to_string();
-            buffer = buffer[pos + 2..].to_string();
-
-            for line in event.lines() {
-                if let Some(data) = line.strip_prefix("data: ") {
-                    print_log_line(data);
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let body: serde_json::Value = client.get(&path).await?;
+        let mut runs: Vec<&serde_json::Value> = body
+            .get("data")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().collect())
+            .unwrap_or_default();
+        runs.reverse(); // oldest first
+        for run in runs {
+            let id = run
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !seen.insert(id) {
+                continue;
+            }
+            let created = run
+                .get("created_at")
+                .and_then(|v| v.as_str())
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+            if let (Some(cutoff), Some(created)) = (cutoff, created) {
+                if created < cutoff {
+                    continue;
                 }
             }
+            if let Some(level) = args.level.as_deref() {
+                let failed = matches!(
+                    run.get("status").and_then(|v| v.as_str()),
+                    Some("failed" | "timeout")
+                );
+                if level.eq_ignore_ascii_case("error") && !failed {
+                    continue;
+                }
+            }
+            print_run(run);
         }
+        if !args.follow {
+            if seen.is_empty() {
+                println!(
+                    "{}",
+                    style::dim("No runs yet. Invoke the function with `zy invoke`.")
+                );
+            }
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     }
-
-    Ok(())
 }
 
-/// Format and print a log line from the server.
-fn print_log_line(data: &str) {
-    #[derive(Deserialize)]
-    struct LogEntry {
-        timestamp: Option<String>,
-        level: Option<String>,
-        message: String,
-        duration_ms: Option<u64>,
-        status: Option<String>,
+/// Print the newest deployment's build output, or why it failed.
+async fn print_build_log(client: &ApiClient, function: &str) -> Result<()> {
+    let list: serde_json::Value = client
+        .get(&format!("/v1/functions/{function}/deployments"))
+        .await?;
+    let Some(latest) = list
+        .get("data")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+    else {
+        println!("{}", style::dim("No deployments yet. Run `zy deploy`."));
+        return Ok(());
+    };
+    let id = latest
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let logs: serde_json::Value = client.get(&format!("/v1/deployments/{id}/logs")).await?;
+    println!(
+        "Deployment {} ({})",
+        latest
+            .get("version")
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        logs.get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+    );
+    match logs.get("logs").and_then(|v| v.as_str()) {
+        Some(text) if !text.trim().is_empty() => println!("{text}"),
+        _ => println!("{}", style::dim("No build output was recorded.")),
     }
-
-    if let Ok(entry) = serde_json::from_str::<LogEntry>(data) {
-        let ts = entry.timestamp.as_deref().unwrap_or("");
-        let level = entry.level.as_deref().unwrap_or("INFO");
-        let level_styled = match level {
-            "ERROR" => console::style(level).red().to_string(),
-            "WARN" => console::style(level).yellow().to_string(),
-            "DEBUG" => console::style(level).dim().to_string(),
-            _ => console::style(level).cyan().to_string(),
-        };
-
-        let mut line = format!("{ts} [{level_styled}] {}", entry.message);
-        if let Some(ms) = entry.duration_ms {
-            line.push_str(&format!(" ({ms}ms)"));
-        }
-        if let Some(ref status) = entry.status {
-            line.push_str(&format!(" [{status}]"));
-        }
-        println!("{line}");
-    } else {
-        // Raw log line
-        println!("{data}");
-    }
+    Ok(())
 }

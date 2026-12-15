@@ -32,9 +32,8 @@ jobs:
             os: macos-latest
             archive: tar.gz
 
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            archive: tar.gz
+          # aarch64-apple-darwin is not built: the macOS arm runner queues until it times out
+          # on our plan. Apple Silicon users run the x86_64 build through Rosetta.
 
           - target: x86_64-pc-windows-msvc
             os: windows-latest

@@ -10,7 +10,7 @@ pub struct InitArgs {
     pub name: Option<String>,
 
     /// GPU type for the default function.
-    #[arg(long, default_value = "t4")]
+    #[arg(long, default_value = "l4")]
     pub gpu: String,
 
     /// Python entry point (e.g., main:handler).

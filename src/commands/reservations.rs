@@ -63,6 +63,22 @@ pub enum ReservationsCommand {
         auto_renew: Option<bool>,
     },
 
+    /// Run a function on a reservation's GPUs. They stay up for it, and runs on them are not
+    /// billed again.
+    Attach {
+        /// Reservation id.
+        id: String,
+
+        /// Function name or id. It must use the reserved GPU type.
+        function: String,
+    },
+
+    /// Detach the function from a reservation.
+    Detach {
+        /// Reservation id.
+        id: String,
+    },
+
     /// Cancel a reservation and release its GPUs at once.
     Cancel {
         /// Reservation id.
@@ -80,6 +96,13 @@ struct Reservation {
     auto_renew: bool,
     price_cents_per_period: i64,
     period_end: String,
+    #[serde(default)]
+    function_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FunctionRef {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +124,8 @@ struct Row {
     period_end: String,
     #[tabled(rename = "Renews")]
     renews: &'static str,
+    #[tabled(rename = "Function")]
+    function: String,
 }
 
 impl From<&Reservation> for Row {
@@ -116,6 +141,7 @@ impl From<&Reservation> for Row {
             } else {
                 "no"
             },
+            function: r.function_id.clone().unwrap_or_else(|| "-".to_string()),
         }
     }
 }
@@ -131,6 +157,18 @@ fn dollars(cents: i64) -> String {
 fn check_id(id: &str) -> Result<()> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         bail!("'{id}' is not a reservation id (see `zy reservations list`)");
+    }
+    Ok(())
+}
+
+/// Function names and ids go into the URL path.
+fn check_function(name: &str) -> Result<()> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        bail!("'{name}' is not a function name or id (see `zy functions list`)");
     }
     Ok(())
 }
@@ -225,6 +263,28 @@ pub async fn run(cmd: ReservationsCommand, format: OutputFormat, yes: bool) -> R
                 .await?;
             show(&updated, format)?;
         }
+        ReservationsCommand::Attach { id, function } => {
+            check_id(&id)?;
+            check_function(&function)?;
+            let found: FunctionRef = client.get(&format!("/v1/functions/{function}")).await?;
+            let updated: Reservation = client
+                .put(
+                    &format!("/v1/reservations/{id}/function"),
+                    &serde_json::json!({ "function_id": found.id }),
+                )
+                .await?;
+            show(&updated, format)?;
+        }
+        ReservationsCommand::Detach { id } => {
+            check_id(&id)?;
+            let updated: Reservation = client
+                .put(
+                    &format!("/v1/reservations/{id}/function"),
+                    &serde_json::json!({ "function_id": null }),
+                )
+                .await?;
+            show(&updated, format)?;
+        }
         ReservationsCommand::Cancel { id } => {
             check_id(&id)?;
             if !confirm(
@@ -257,5 +317,7 @@ mod tests {
         assert!(check_id("01a27ee5-f7f1-7e93-bacb-cf33c6236927").is_ok());
         assert!(check_id("../billing").is_err());
         assert!(check_id("").is_err());
+        assert!(check_function("my-model_2").is_ok());
+        assert!(check_function("a/../b").is_err());
     }
 }

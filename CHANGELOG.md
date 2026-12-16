@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `zy reservations attach` and `detach`: run a function on reserved GPUs.
+
 ## 0.3.1 (2026-12-16)
 
 - New `image` template: image generation with Stable Diffusion XL.

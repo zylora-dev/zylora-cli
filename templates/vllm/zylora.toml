@@ -3,13 +3,15 @@ name = "{{project}}"
 
 [functions.{{function}}]
 mode = "container"
-image = "vllm/vllm-openai:v0.32.0-cu129"
+image = "vllm/vllm-openai:v0.35.0"
 gpu_type = "{{gpu}}"
 port = 8000
 command = ["--model", "{{model}}", "--served-model-name", "{{model}}", "--host", "0.0.0.0", "--port", "8000", "--max-model-len", "{{max_model_len}}"]
 health_path = "/health"
 invoke_path = "/v1/chat/completions"
 model_cache = true
+# vLLM loads video libraries at start-up, which need more than the default GPU capabilities.
+env = { NVIDIA_DRIVER_CAPABILITIES = "all" }
 timeout_seconds = 600
 min_instances = 0
 max_instances = 1

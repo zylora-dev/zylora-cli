@@ -5,10 +5,11 @@ title = "Text embeddings"
 summary = "OpenAI-compatible /v1/embeddings for retrieval and search, served by Text Embeddings Inference."
 category = "embeddings"
 mode = "container"
-gpu_tested = false
+gpu_tested = true
 
 [requirements]
-gpu = ["l4", "t4", "rtx4090", "l40s", "a100_40gb"]
+# The image is built for this GPU generation only (compute capability 8.9).
+gpu = ["l4", "rtx4090", "l40s"]
 
 [[params]]
 name = "model"

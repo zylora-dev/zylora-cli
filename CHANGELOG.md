@@ -7,6 +7,7 @@
 - Without a terminal, confirmation prompts fail and ask for `--yes`. Before, they printed "Cancelled" and exited 0.
 - A failed deployment now exits with code 8.
 - `zy invoke --stream` prints the function's output instead of raw events, and fails when the run fails.
+- `zy invoke --async` (`--is-async` still works).
 - `[functions.<name>.example]` in `zylora.toml` sets the example request the dashboard shows; templates include one.
 
 ## 0.3.2 (2026-12-16)

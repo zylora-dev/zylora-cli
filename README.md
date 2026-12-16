@@ -58,6 +58,8 @@ Set `ZYLORA_API_KEY` to an API key. `zy login` needs a browser, so it is not use
 | 8 | Your function, build or container failed |
 | 9 | Could not reach the API |
 
+`skills/zylora/SKILL.md` teaches a coding agent how to use `zy`; copy the `skills/zylora` folder into the agent's skills directory.
+
 ## Example request
 
 Add one to `zylora.toml` and the dashboard shows it next to the invoke snippets:

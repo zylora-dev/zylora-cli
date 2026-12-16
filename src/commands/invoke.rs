@@ -18,12 +18,12 @@ pub struct InvokeArgs {
     #[arg(long)]
     pub input: Option<String>,
 
-    /// Stream response tokens via SSE.
+    /// Show queue progress while the run executes.
     #[arg(long)]
     pub stream: bool,
 
     /// Async invocation — returns job ID immediately.
-    #[arg(long, name = "async")]
+    #[arg(long = "async", alias = "is-async")]
     pub is_async: bool,
 }
 

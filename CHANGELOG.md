@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.1 (unreleased)
+
+- `zy deploy` no longer uploads `.env` files (`.env`, `.env.*`, `*.env`; example files still go). It lists what it left out. `--include-env-files` restores the old behaviour.
+
+## 0.4.0
 
 - New `zy mcp`: a local MCP server so an AI agent can use your functions; `--read-only` for tools that only read.
 - Exit codes now say what went wrong (see the README). Before, every failure exited 1.

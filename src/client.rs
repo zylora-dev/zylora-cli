@@ -151,9 +151,15 @@ impl ApiClient {
         self.check_status(resp).await
     }
 
-    /// Raw POST returning the response (for SSE streaming etc.).
+    /// Raw POST returning the response (for SSE streaming etc.). An error status is returned
+    /// as the same structured error every other call gives.
     pub async fn post_raw<B: serde::Serialize>(&self, path: &str, body: &B) -> Result<Response> {
-        self.request(Method::POST, path, Some(body)).await
+        let resp = self.request(Method::POST, path, Some(body)).await?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(resp);
+        }
+        Err(self.extract_error(resp, status).await)
     }
 
     /// Send a multipart form request (for file uploads).

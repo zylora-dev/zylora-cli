@@ -13,3 +13,8 @@ model_cache = true
 timeout_seconds = 300
 min_instances = 0
 max_instances = 1
+
+# A request this function accepts; the dashboard shows it with the invoke snippets.
+[functions.{{function}}.example]
+messages = [{ role = "user", content = "Say hello" }]
+max_tokens = 128

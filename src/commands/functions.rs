@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use crate::client::ApiClient;
 use crate::config;
 use crate::output::OutputFormat;
-use crate::style;
 
 #[derive(Debug, Subcommand)]
 pub enum FunctionsCommand {
@@ -97,21 +96,18 @@ pub async fn run(cmd: FunctionsCommand, format: OutputFormat, yes: bool) -> Resu
         }
 
         FunctionsCommand::Delete { name } => {
-            if !yes {
-                let confirm = dialoguer::Confirm::new()
-                    .with_prompt(format!("Delete function '{name}'? This cannot be undone."))
-                    .default(false)
-                    .interact()
-                    .unwrap_or(false);
-
-                if !confirm {
-                    println!("Cancelled.");
-                    return Ok(());
-                }
+            let question = format!("Delete function '{name}'? This cannot be undone.");
+            if !crate::contract::confirm(yes, &question, false)? {
+                eprintln!("Cancelled.");
+                return Ok(());
             }
 
             client.delete(&format!("/v1/functions/{name}")).await?;
-            println!("{}", style::success(&format!("Function '{name}' deleted.")));
+            crate::output::done(
+                format,
+                &format!("Function '{name}' deleted."),
+                serde_json::json!({ "deleted": name }),
+            )?;
         }
     }
 

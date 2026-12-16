@@ -4,28 +4,48 @@ use anyhow::{Result, bail};
 
 use crate::client::ApiClient;
 use crate::config::{self, FunctionConfig};
+use crate::output::OutputFormat;
 
 struct Report {
     problems: usize,
+    /// Print each line as it is found; otherwise they are collected for JSON or YAML.
+    text: bool,
+    checks: Vec<serde_json::Value>,
 }
 
 impl Report {
-    fn ok(msg: &str) {
-        println!("  ok   {msg}");
+    fn ok(&mut self, msg: &str) {
+        self.add("ok", "  ok   ", msg);
     }
-    fn warn(msg: &str) {
-        println!("  warn {msg}");
+    fn warn(&mut self, msg: &str) {
+        self.add("warn", "  warn ", msg);
     }
     fn fail(&mut self, msg: &str) {
         self.problems += 1;
-        println!("  FAIL {msg}");
+        self.add("fail", "  FAIL ", msg);
+    }
+    fn section(&mut self, title: &str) {
+        if self.text {
+            println!("{title}");
+        }
+    }
+    fn add(&mut self, level: &str, prefix: &str, msg: &str) {
+        if self.text {
+            println!("{prefix}{msg}");
+        }
+        self.checks
+            .push(serde_json::json!({ "level": level, "message": msg }));
     }
 }
 
-pub async fn run() -> Result<()> {
-    let mut report = Report { problems: 0 };
+pub async fn run(format: OutputFormat) -> Result<()> {
+    let mut report = Report {
+        problems: 0,
+        text: format == OutputFormat::Table,
+        checks: Vec::new(),
+    };
 
-    println!("Account");
+    report.section("Account");
     let client = match config::require_token().and_then(ApiClient::new) {
         Ok(client) => Some(client),
         Err(_) => {
@@ -36,7 +56,7 @@ pub async fn run() -> Result<()> {
     let mut limits: Option<serde_json::Value> = None;
     if let Some(client) = &client {
         match client.get::<serde_json::Value>("/v1/auth/me").await {
-            Ok(_) => Report::ok(&format!(
+            Ok(_) => report.ok(&format!(
                 "signed in, API reachable at {}",
                 client.base_url()
             )),
@@ -44,16 +64,16 @@ pub async fn run() -> Result<()> {
         }
         if let Ok(plan) = client.get::<serde_json::Value>("/v1/billing/plan").await {
             if let Some(tier) = plan.get("tier").and_then(|v| v.as_str()) {
-                Report::ok(&format!("plan: {tier}"));
+                report.ok(&format!("plan: {tier}"));
             }
             limits = plan.get("limits").cloned();
         }
     }
 
-    println!("Project");
+    report.section("Project");
     let project = match config::load_project_config() {
         Ok(project) => {
-            Report::ok(&format!(
+            report.ok(&format!(
                 "zylora.toml found (project {})",
                 project.project.name
             ));
@@ -76,15 +96,24 @@ pub async fn run() -> Result<()> {
         let mut names: Vec<_> = project.functions.keys().collect();
         names.sort();
         for name in names {
-            println!("Function {name}");
+            report.section(&format!("Function {name}"));
             check_function(&mut report, &dir, &project.functions[name], limits.as_ref());
         }
     }
 
+    if format != OutputFormat::Table {
+        let summary = serde_json::json!({
+            "checks": report.checks,
+            "problems": report.problems,
+        });
+        crate::output::print_json(&summary, format)?;
+    }
     if report.problems > 0 {
         bail!("{} problem(s) found", report.problems);
     }
-    println!("\nAll checks passed.");
+    if format == OutputFormat::Table {
+        println!("\nAll checks passed.");
+    }
     Ok(())
 }
 
@@ -102,7 +131,7 @@ fn check_function(
                 if file.exists() {
                     let source = std::fs::read_to_string(&file).unwrap_or_default();
                     if source.contains(&format!("def {func}")) {
-                        Report::ok(&format!("entry point {} found", f.entry_point));
+                        report.ok(&format!("entry point {} found", f.entry_point));
                     } else {
                         report.fail(&format!(
                             "entry point {}: no `def {func}` in {}",
@@ -124,13 +153,13 @@ fn check_function(
             if f.image.as_deref().unwrap_or("").is_empty() {
                 report.fail("mode = \"container\" needs `image`");
             } else {
-                Report::ok("image set");
+                report.ok("image set");
             }
         }
         "dockerfile" => {
             let name = f.dockerfile.as_deref().unwrap_or("Dockerfile");
             if dir.join(name).exists() {
-                Report::ok(&format!("{name} found"));
+                report.ok(&format!("{name} found"));
             } else {
                 report.fail(&format!("{name} not found in the project"));
             }
@@ -141,7 +170,7 @@ fn check_function(
     }
 
     let Some(limits) = limits else {
-        Report::warn("plan limits unavailable; skipped plan checks");
+        report.warn("plan limits unavailable; skipped plan checks");
         return;
     };
     let allowed = limits
@@ -150,7 +179,7 @@ fn check_function(
         .map(|g| g.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>())
         .unwrap_or_default();
     if allowed.contains(&f.gpu_type.as_str()) {
-        Report::ok(&format!("GPU {} is included in your plan", f.gpu_type));
+        report.ok(&format!("GPU {} is included in your plan", f.gpu_type));
     } else {
         report.fail(&format!(
             "GPU {} is not in your plan (allowed: {})",

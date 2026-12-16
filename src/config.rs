@@ -136,6 +136,9 @@ pub struct FunctionConfig {
     pub secrets: Vec<String>,
     #[serde(default)]
     pub requirements_file: Option<String>,
+    /// A request this function accepts, shown in the dashboard next to the invoke snippets.
+    #[serde(default)]
+    pub example: Option<toml::Table>,
 }
 
 // ── Path helpers ─────────────────────────────────────────────────────────────

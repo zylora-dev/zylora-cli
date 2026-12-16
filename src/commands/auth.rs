@@ -16,6 +16,13 @@ use crate::style;
 /// 3. Browser redirects back with token
 /// 4. Store token in ~/.zylora/config.toml
 pub async fn login() -> Result<()> {
+    if !crate::contract::interactive() {
+        return Err(crate::error::CliError::Usage(
+            "`zy login` needs a browser and a terminal. Set ZYLORA_API_KEY instead".into(),
+        )
+        .into());
+    }
+
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .context("Failed to bind local callback server")?;
@@ -98,11 +105,15 @@ fn url_query_param(path: &str, key: &str) -> Option<String> {
 
 // ── zy logout ────────────────────────────────────────────────────────────────
 
-pub fn logout() -> Result<()> {
+pub fn logout(format: OutputFormat) -> Result<()> {
     let mut cfg = config::load_config()?;
     cfg.auth.token = None;
     config::save_config(&cfg)?;
-    println!("{}", style::success("Logged out."));
+    crate::output::done(
+        format,
+        "Logged out.",
+        serde_json::json!({ "logged_out": true }),
+    )?;
     Ok(())
 }
 
@@ -194,7 +205,11 @@ pub async fn org(cmd: OrgCommand, format: OutputFormat) -> Result<()> {
             let mut cfg = config::load_config()?;
             cfg.defaults.org = Some(slug.clone());
             config::save_config(&cfg)?;
-            println!("{}", style::success(&format!("Switched to org: {slug}")));
+            crate::output::done(
+                format,
+                &format!("Switched to org: {slug}"),
+                serde_json::json!({ "org": slug }),
+            )?;
         }
     }
     Ok(())

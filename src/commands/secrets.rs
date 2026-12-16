@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use crate::client::ApiClient;
 use crate::config;
 use crate::output::OutputFormat;
-use crate::style;
 
 #[derive(Debug, Subcommand)]
 pub enum SecretsCommand {
@@ -53,7 +52,11 @@ pub async fn run(cmd: SecretsCommand, format: OutputFormat, yes: bool) -> Result
                 )
                 .await?;
 
-            println!("{}", style::success(&format!("Secret '{name}' set.")));
+            crate::output::done(
+                format,
+                &format!("Secret '{name}' set."),
+                serde_json::json!({ "set": name }),
+            )?;
         }
 
         SecretsCommand::List => {
@@ -62,21 +65,17 @@ pub async fn run(cmd: SecretsCommand, format: OutputFormat, yes: bool) -> Result
         }
 
         SecretsCommand::Delete { name } => {
-            if !yes {
-                let confirm = dialoguer::Confirm::new()
-                    .with_prompt(format!("Delete secret '{name}'?"))
-                    .default(false)
-                    .interact()
-                    .unwrap_or(false);
-
-                if !confirm {
-                    println!("Cancelled.");
-                    return Ok(());
-                }
+            if !crate::contract::confirm(yes, &format!("Delete secret '{name}'?"), false)? {
+                eprintln!("Cancelled.");
+                return Ok(());
             }
 
             client.delete(&format!("/v1/secrets/{name}")).await?;
-            println!("{}", style::success(&format!("Secret '{name}' deleted.")));
+            crate::output::done(
+                format,
+                &format!("Secret '{name}' deleted."),
+                serde_json::json!({ "deleted": name }),
+            )?;
         }
     }
 
@@ -97,6 +96,13 @@ fn resolve_secret_value(value: Option<String>) -> Result<String> {
         if !trimmed.is_empty() {
             return Ok(trimmed);
         }
+    }
+
+    if !crate::contract::interactive() {
+        return Err(crate::error::CliError::Usage(
+            "No secret value: pass --value or pipe it on stdin".into(),
+        )
+        .into());
     }
 
     // Interactive prompt (hidden input)

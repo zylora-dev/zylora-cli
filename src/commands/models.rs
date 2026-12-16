@@ -97,18 +97,20 @@ pub async fn run(cmd: ModelsCommand, format: OutputFormat, yes: bool) -> Result<
     let client = ApiClient::new(token)?;
 
     match cmd {
-        ModelsCommand::Push { path, name } => push(&client, &path, &name).await,
+        ModelsCommand::Push { path, name } => push(&client, &path, &name, format).await,
         ModelsCommand::List => list(&client, format).await,
         ModelsCommand::Versions { name } => versions(&client, &name, format).await,
-        ModelsCommand::Promote { target, traffic } => promote(&client, &target, traffic, yes).await,
+        ModelsCommand::Promote { target, traffic } => {
+            promote(&client, &target, traffic, yes, format).await
+        }
         ModelsCommand::Download { target, output } => {
-            download(&client, &target, output.as_deref()).await
+            download(&client, &target, output.as_deref(), format).await
         }
     }
 }
 
 /// Push model weights to the registry.
-async fn push(client: &ApiClient, path: &str, name: &str) -> Result<()> {
+async fn push(client: &ApiClient, path: &str, name: &str, format: OutputFormat) -> Result<()> {
     let model_dir = std::path::Path::new(path);
     if !model_dir.is_dir() {
         anyhow::bail!("Not a directory: {path}");
@@ -124,7 +126,7 @@ async fn push(client: &ApiClient, path: &str, name: &str) -> Result<()> {
     }
 
     let total_size: u64 = files.iter().map(|f| f.size).sum();
-    println!(
+    eprintln!(
         "Found {} files ({:.1} GB)",
         files.len(),
         total_size as f64 / 1_073_741_824.0
@@ -166,12 +168,12 @@ async fn push(client: &ApiClient, path: &str, name: &str) -> Result<()> {
         .sum();
 
     if upload_count == 0 {
-        println!(
+        eprintln!(
             "{}",
             style::dim("All blobs already uploaded — creating version.")
         );
     } else {
-        println!(
+        eprintln!(
             "Uploading {} new files ({:.1} GB)...",
             upload_count,
             upload_size as f64 / 1_073_741_824.0
@@ -214,13 +216,19 @@ async fn push(client: &ApiClient, path: &str, name: &str) -> Result<()> {
 
     let version = version_resp["version"].as_str().unwrap_or("?");
     let total_files = files.len();
-    println!(
-        "{}",
-        style::success(&format!(
+    crate::output::done(
+        format,
+        &format!(
             "Pushed {name} {version} ({total_files} files, {:.1} GB)",
             total_size as f64 / 1_073_741_824.0
-        ))
-    );
+        ),
+        serde_json::json!({
+            "model": name,
+            "version": version,
+            "files": total_files,
+            "bytes": total_size,
+        }),
+    )?;
 
     Ok(())
 }
@@ -238,20 +246,19 @@ async fn versions(client: &ApiClient, name: &str, format: OutputFormat) -> Resul
 }
 
 /// Promote a model version to a traffic percentage.
-async fn promote(client: &ApiClient, target: &str, traffic: u8, yes: bool) -> Result<()> {
+async fn promote(
+    client: &ApiClient,
+    target: &str,
+    traffic: u8,
+    yes: bool,
+    format: OutputFormat,
+) -> Result<()> {
     let (name, version) = parse_target(target)?;
 
-    if !yes {
-        let confirm = dialoguer::Confirm::new()
-            .with_prompt(format!("Set {name}:{version} to {traffic}% traffic?"))
-            .default(true)
-            .interact()
-            .unwrap_or(false);
-
-        if !confirm {
-            println!("Cancelled.");
-            return Ok(());
-        }
+    let question = format!("Set {name}:{version} to {traffic}% traffic?");
+    if !crate::contract::confirm(yes, &question, true)? {
+        eprintln!("Cancelled.");
+        return Ok(());
     }
 
     client
@@ -261,15 +268,21 @@ async fn promote(client: &ApiClient, target: &str, traffic: u8, yes: bool) -> Re
         )
         .await?;
 
-    println!(
-        "{}",
-        style::success(&format!("{name}:{version} → {traffic}% traffic"))
-    );
+    crate::output::done(
+        format,
+        &format!("{name}:{version} → {traffic}% traffic"),
+        serde_json::json!({ "model": name, "version": version, "traffic_percentage": traffic }),
+    )?;
     Ok(())
 }
 
 /// Download model weights locally.
-async fn download(client: &ApiClient, target: &str, output: Option<&str>) -> Result<()> {
+async fn download(
+    client: &ApiClient,
+    target: &str,
+    output: Option<&str>,
+    format: OutputFormat,
+) -> Result<()> {
     let (name, version) = parse_target(target)?;
     let out_dir = output.unwrap_or(".");
     std::fs::create_dir_all(out_dir)?;
@@ -307,13 +320,19 @@ async fn download(client: &ApiClient, target: &str, output: Option<&str>) -> Res
     }
 
     pb.finish_and_clear();
-    println!(
-        "{}",
-        style::success(&format!(
+    crate::output::done(
+        format,
+        &format!(
             "Downloaded {name}:{version} to {out_dir} ({} files)",
             files.len()
-        ))
-    );
+        ),
+        serde_json::json!({
+            "model": name,
+            "version": version,
+            "directory": out_dir,
+            "files": files.len(),
+        }),
+    )?;
     Ok(())
 }
 

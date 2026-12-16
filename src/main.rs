@@ -5,6 +5,7 @@ use commands::Cli;
 mod client;
 mod commands;
 mod config;
+mod contract;
 mod error;
 mod output;
 mod style;
@@ -14,10 +15,10 @@ mod templates;
 async fn main() {
     let cli = Cli::parse();
 
+    let format = cli.output;
     if let Err(e) = run(cli).await {
-        let stderr = console::Term::stderr();
-        let _ = stderr.write_line(&style::error_message(&e));
-        std::process::exit(1);
+        contract::report(&e, format);
+        std::process::exit(i32::from(contract::exit_code(&e)));
     }
 }
 

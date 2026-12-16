@@ -1,0 +1,28 @@
+[template]
+id = "whisper"
+version = "1.0.0"
+title = "Speech to text (faster-whisper)"
+summary = "Transcribe an audio file, from a URL or base64, with OpenAI's Whisper models."
+category = "speech"
+mode = "function"
+gpu_tested = true
+
+[requirements]
+gpu = ["l4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
+
+[[params]]
+name = "model"
+description = "Whisper size: tiny, base, small, medium, large-v3 or distil-large-v3"
+default = "small"
+
+[[files]]
+path = "zylora.toml"
+
+[[files]]
+path = "main.py"
+
+[[files]]
+path = "requirements.txt"
+
+[[files]]
+path = "README.md"

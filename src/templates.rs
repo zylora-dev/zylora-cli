@@ -28,6 +28,10 @@ const SOURCES: &[Source] = &[
     template!("llama-cpp", ["zylora.toml", "README.md"]),
     template!("vllm", ["zylora.toml", "README.md"]),
     template!("embeddings", ["zylora.toml", "README.md"]),
+    template!(
+        "whisper",
+        ["zylora.toml", "main.py", "requirements.txt", "README.md"]
+    ),
 ];
 
 #[derive(Debug, Deserialize)]

@@ -60,6 +60,16 @@ Set `ZYLORA_API_KEY` to an API key. `zy login` needs a browser, so it is not use
 
 `skills/zylora/SKILL.md` teaches a coding agent how to use `zy`; copy the `skills/zylora` folder into the agent's skills directory.
 
+### MCP server
+
+`zy mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) on stdin and stdout, using your CLI login (or `ZYLORA_API_KEY`). Add it to your agent's MCP configuration:
+
+```json
+{ "mcpServers": { "zylora": { "command": "zy", "args": ["mcp"] } } }
+```
+
+It can list and read functions, runs, build logs, metrics, templates, GPU prices and credits, call a function, start a project from a template and deploy it. `zy mcp --read-only` offers only the tools that read. No tool deletes, buys or reads secrets.
+
 ## Example request
 
 Add one to `zylora.toml` and the dashboard shows it next to the invoke snippets:

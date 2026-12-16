@@ -2,6 +2,7 @@
 
 ## 0.4.0 (unreleased)
 
+- New `zy mcp`: a local MCP server so an AI agent can use your functions; `--read-only` for tools that only read.
 - Exit codes now say what went wrong (see the README). Before, every failure exited 1.
 - `--output json|yaml` covers errors, `doctor`, `logs` and every command that changes something; progress goes to stderr.
 - Without a terminal, confirmation prompts fail and ask for `--yes`. Before, they printed "Cancelled" and exited 0.

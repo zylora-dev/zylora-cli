@@ -7,6 +7,7 @@ mod commands;
 mod config;
 mod contract;
 mod error;
+mod mcp;
 mod output;
 mod style;
 mod templates;

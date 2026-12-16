@@ -1,0 +1,10 @@
+[project]
+name = "{{project}}"
+
+[functions.{{function}}]
+entry_point = "main:handler"
+gpu_type = "{{gpu}}"
+runtime = "python312"
+timeout_seconds = 300
+min_instances = 0
+max_instances = 1

@@ -1,0 +1,5 @@
+faster-whisper>=1.1,<2
+# PyAV 15 dropped an argument faster-whisper still passes; 14.3 and 14.4 have no wheels.
+av>=13,<14.3
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10

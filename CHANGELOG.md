@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (2026-12-16)
 
 - `zy reservations attach` and `detach`: run a function on reserved GPUs.
 

@@ -107,6 +107,13 @@ pub enum Command {
     #[command(subcommand)]
     Org(auth::OrgCommand),
 
+    /// Serve Zylora to an AI agent over the Model Context Protocol (stdin and stdout).
+    Mcp {
+        /// Offer only tools that read: no calling, deploying or writing files.
+        #[arg(long)]
+        read_only: bool,
+    },
+
     /// Print current auth token (for CI/CD piping).
     #[command(name = "auth")]
     Auth(auth::AuthArgs),
@@ -136,6 +143,7 @@ impl Cli {
             Command::Metrics(args) => metrics::run(args, format).await,
             Command::Org(cmd) => auth::org(cmd, format).await,
             Command::Auth(args) => auth::token(args),
+            Command::Mcp { read_only } => crate::mcp::serve(read_only).await,
         }
     }
 }

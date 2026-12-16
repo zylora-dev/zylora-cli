@@ -135,6 +135,16 @@ impl ApiClient {
         self.handle_response(resp).await
     }
 
+    /// PATCH request with JSON body.
+    pub async fn patch<T: DeserializeOwned, B: serde::Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        let resp = self.request(Method::PATCH, path, Some(body)).await?;
+        self.handle_response(resp).await
+    }
+
     /// DELETE request.
     pub async fn delete(&self, path: &str) -> Result<()> {
         let resp = self.request(Method::DELETE, path, None::<&()>).await?;

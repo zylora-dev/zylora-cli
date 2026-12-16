@@ -8,6 +8,7 @@ pub mod init;
 pub mod invoke;
 pub mod metrics;
 pub mod models;
+pub mod reservations;
 pub mod secrets;
 pub mod templates;
 
@@ -91,6 +92,10 @@ pub enum Command {
     #[command(subcommand)]
     Billing(billing::BillingCommand),
 
+    /// Reserved GPUs.
+    #[command(subcommand)]
+    Reservations(reservations::ReservationsCommand),
+
     /// Secret management.
     #[command(subcommand)]
     Secrets(secrets::SecretsCommand),
@@ -126,6 +131,7 @@ impl Cli {
             Command::Models(cmd) => models::run(cmd, format, yes).await,
             Command::Deployments(cmd) => deployments::run(cmd, format).await,
             Command::Billing(cmd) => billing::run(cmd, format).await,
+            Command::Reservations(cmd) => reservations::run(cmd, format, yes).await,
             Command::Secrets(cmd) => secrets::run(cmd, format, yes).await,
             Command::Metrics(args) => metrics::run(args, format).await,
             Command::Org(cmd) => auth::org(cmd, format).await,

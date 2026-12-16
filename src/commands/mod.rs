@@ -9,6 +9,7 @@ pub mod invoke;
 pub mod metrics;
 pub mod models;
 pub mod secrets;
+pub mod templates;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -60,6 +61,10 @@ pub enum Command {
 
     /// Initialize a new Zylora project in the current directory.
     Init(init::InitArgs),
+
+    /// Browse built-in project templates.
+    #[command(subcommand)]
+    Templates(templates::TemplatesCommand),
 
     /// Deploy the current project to Zylora.
     Deploy(deploy::DeployArgs),
@@ -113,6 +118,7 @@ impl Cli {
             Command::Whoami => auth::whoami(format).await,
             Command::Doctor => doctor::run().await,
             Command::Init(args) => init::run(args).await,
+            Command::Templates(cmd) => templates::run(cmd, format),
             Command::Deploy(args) => deploy::run(args, format).await,
             Command::Invoke(args) => invoke::run(args, format).await,
             Command::Logs(args) => invoke::logs(args).await,

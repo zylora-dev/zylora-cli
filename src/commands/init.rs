@@ -1,7 +1,9 @@
+use std::path::Path;
+
 use anyhow::{Context, Result};
 use clap::Args;
 
-use crate::style;
+use crate::{style, templates};
 
 #[derive(Debug, Args)]
 pub struct InitArgs {
@@ -9,9 +11,17 @@ pub struct InitArgs {
     #[arg(long)]
     pub name: Option<String>,
 
-    /// GPU type for the default function.
-    #[arg(long, default_value = "l4")]
-    pub gpu: String,
+    /// Start from a built-in template (see `zy templates list`).
+    #[arg(long, conflicts_with_all = ["image", "dockerfile", "entry_point"])]
+    pub template: Option<String>,
+
+    /// Set a template parameter, e.g. `--set model=org/name`. Repeatable.
+    #[arg(long = "set", value_name = "NAME=VALUE", requires = "template")]
+    pub set: Vec<String>,
+
+    /// GPU type for the default function (default: l4, or the template's recommendation).
+    #[arg(long)]
+    pub gpu: Option<String>,
 
     /// Python entry point (e.g., main:handler).
     #[arg(long, default_value = "main:handler")]
@@ -46,6 +56,11 @@ pub async fn run(args: InitArgs) -> Result<()> {
             .to_string()
     });
 
+    if let Some(id) = &args.template {
+        return init_from_template(&cwd, id, &project_name, args.gpu.as_deref(), &args.set);
+    }
+    let gpu = args.gpu.as_deref().unwrap_or("l4");
+
     // Detect Python environment
     let python_version = detect_python_version();
     let runtime = python_version
@@ -71,7 +86,7 @@ min_instances = 0
 max_instances = 1
 "#,
             fn_name = sanitize_name(&project_name),
-            gpu = args.gpu,
+            gpu = gpu,
             port = args.port,
         )
     } else if let Some(image) = &args.image {
@@ -94,7 +109,7 @@ min_instances = 0
 max_instances = 1
 "#,
             fn_name = sanitize_name(&project_name),
-            gpu = args.gpu,
+            gpu = gpu,
             port = args.port,
         )
     } else {
@@ -112,7 +127,7 @@ max_instances = 10
 "#,
             fn_name = sanitize_name(&project_name),
             entry_point = args.entry_point,
-            gpu = args.gpu,
+            gpu = gpu,
         )
     };
 
@@ -135,26 +150,7 @@ max_instances = 10
     std::fs::write(cwd.join("zylora.toml"), &toml_content)
         .context("Failed to write zylora.toml")?;
 
-    // Generate .zyloraignore
-    let ignore_content = r#"# Zylora ignore file (like .dockerignore)
-.git/
-.venv/
-__pycache__/
-*.pyc
-.env
-.mypy_cache/
-.ruff_cache/
-node_modules/
-*.egg-info/
-dist/
-build/
-.pytest_cache/
-"#;
-
-    if !cwd.join(".zyloraignore").exists() {
-        std::fs::write(cwd.join(".zyloraignore"), ignore_content)
-            .context("Failed to write .zyloraignore")?;
-    }
+    write_ignore_file(&cwd)?;
 
     println!(
         "{}",
@@ -180,6 +176,84 @@ build/
         println!("{}", style::dim(&msg));
     }
 
+    Ok(())
+}
+
+/// Add a `.zyloraignore` unless the project already has one.
+fn write_ignore_file(cwd: &Path) -> Result<()> {
+    let ignore_content = r#"# Zylora ignore file (like .dockerignore)
+.git/
+.venv/
+__pycache__/
+*.pyc
+.env
+.mypy_cache/
+.ruff_cache/
+node_modules/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+"#;
+
+    if !cwd.join(".zyloraignore").exists() {
+        std::fs::write(cwd.join(".zyloraignore"), ignore_content)
+            .context("Failed to write .zyloraignore")?;
+    }
+
+    Ok(())
+}
+
+/// Write a built-in template's files. Files that already exist are left alone.
+fn init_from_template(
+    cwd: &Path,
+    id: &str,
+    project_name: &str,
+    gpu: Option<&str>,
+    set: &[String],
+) -> Result<()> {
+    let template = templates::find(id)?;
+    // The name goes into TOML, so only the sanitised form is used.
+    let name = sanitize_name(project_name);
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        anyhow::bail!("Pass --name using letters, digits and hyphens.");
+    }
+    let files = template.render(&name, &name, gpu, set)?;
+
+    let mut created = Vec::new();
+    let mut kept = Vec::new();
+    for (path, contents) in files {
+        let target = cwd.join(path);
+        if target.exists() {
+            kept.push(path);
+            continue;
+        }
+        std::fs::write(&target, contents).with_context(|| format!("Failed to write {path}"))?;
+        created.push(path);
+    }
+    write_ignore_file(cwd)?;
+
+    println!(
+        "{}",
+        style::success(&format!("Project initialized from '{id}'"))
+    );
+    println!("Created: {}", created.join(", "));
+    if !kept.is_empty() {
+        println!(
+            "{}",
+            style::warning(&format!("Kept your existing {}", kept.join(", ")))
+        );
+    }
+    if template.meta.mode != "function" {
+        println!("This template needs the Hacker plan or higher.");
+    }
+    if !template.meta.gpu_tested {
+        println!(
+            "{}",
+            style::warning("This template has not been tested on a real GPU yet.")
+        );
+    }
+    println!("Next: run `zy deploy`.");
     Ok(())
 }
 

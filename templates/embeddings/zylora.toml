@@ -1,0 +1,15 @@
+[project]
+name = "{{project}}"
+
+[functions.{{function}}]
+mode = "container"
+image = "ghcr.io/huggingface/text-embeddings-inference:cuda-1.9"
+gpu_type = "{{gpu}}"
+port = 8080
+command = ["--model-id", "{{model}}", "--port", "8080"]
+health_path = "/health"
+invoke_path = "/v1/embeddings"
+model_cache = true
+timeout_seconds = 300
+min_instances = 0
+max_instances = 1

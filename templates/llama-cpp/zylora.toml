@@ -1,0 +1,15 @@
+[project]
+name = "{{project}}"
+
+[functions.{{function}}]
+mode = "container"
+image = "ghcr.io/ggml-org/llama.cpp:server-cuda"
+gpu_type = "{{gpu}}"
+port = 8080
+command = ["--hf-repo", "{{hf_repo}}", "--hf-file", "{{hf_file}}", "--host", "0.0.0.0", "--port", "8080", "-ngl", "99", "--ctx-size", "{{ctx_size}}"]
+health_path = "/health"
+invoke_path = "/v1/chat/completions"
+model_cache = true
+timeout_seconds = 300
+min_instances = 0
+max_instances = 1

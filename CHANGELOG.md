@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (2026-12-16)
 
 - New `image` template: image generation with Stable Diffusion XL.
 

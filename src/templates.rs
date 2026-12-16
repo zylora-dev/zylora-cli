@@ -32,6 +32,10 @@ const SOURCES: &[Source] = &[
         "whisper",
         ["zylora.toml", "main.py", "requirements.txt", "README.md"]
     ),
+    template!(
+        "image",
+        ["zylora.toml", "main.py", "requirements.txt", "README.md"]
+    ),
 ];
 
 #[derive(Debug, Deserialize)]

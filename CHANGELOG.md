@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New `image` template: image generation with Stable Diffusion XL.
+
 ## 0.3.0 (2026-12-16)
 
 - Built-in templates: `zy templates list|show` and `zy init --template` (`hello`, `whisper`, `llama-cpp`, `vllm`, `embeddings`).

@@ -37,9 +37,35 @@ zy invoke my-first-function --input '{"name": "world"}'
 
 Guides and the full command reference are at [docs.zylora.dev](https://docs.zylora.dev/docs/cli). Changes per release are in [CHANGELOG.md](CHANGELOG.md).
 
-## In CI
+## Scripts, CI and AI agents
 
-Set `ZYLORA_TOKEN` to your token and pass `--yes` to skip confirmation prompts.
+Set `ZYLORA_API_KEY` to an API key. `zy login` needs a browser, so it is not used here.
+
+- `--output json` (or `yaml`): results go to stdout as data; progress and build logs go to stderr.
+- Errors go to stderr. With `--output json` they look like `{"error":{"code","message","status","hint","request_id","exit_code"}}`.
+- Nothing waits for an answer without a terminal. Commands that ask for confirmation fail unless you pass `--yes`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Other error |
+| 2 | Wrong usage, including a missing `--yes` |
+| 3 | Not signed in, or the key is not allowed to do this |
+| 4 | Not found |
+| 5 | The request was rejected as invalid or conflicting |
+| 6 | Credits, spend cap or plan limit |
+| 7 | Capacity or rate limit: try again later |
+| 8 | Your function, build or container failed |
+| 9 | Could not reach the API |
+
+## Example request
+
+Add one to `zylora.toml` and the dashboard shows it next to the invoke snippets:
+
+```toml
+[functions.my-first-function.example]
+name = "world"
+```
 
 ## License
 

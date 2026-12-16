@@ -16,6 +16,10 @@ pub enum CliError {
     #[error("{0}")]
     Api(ApiErrorDetail),
 
+    /// The command was called in a way that cannot work (exit code 2).
+    #[error("{0}")]
+    Usage(String),
+
     #[error("{0}")]
     Other(String),
 }
@@ -33,7 +37,10 @@ pub struct ApiErrorDetail {
 
 impl std::fmt::Display for ApiErrorDetail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({})", self.message, self.status)?;
+        write!(f, "{}", self.message)?;
+        if self.status != 0 {
+            write!(f, " ({})", self.status)?;
+        }
         if let Some(ref rid) = self.request_id {
             write!(f, " [request_id: {rid}]")?;
         }

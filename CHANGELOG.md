@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- Exit codes now say what went wrong (see the README). Before, every failure exited 1.
+- `--output json|yaml` covers errors, `doctor`, `logs` and every command that changes something; progress goes to stderr.
+- Without a terminal, confirmation prompts fail and ask for `--yes`. Before, they printed "Cancelled" and exited 0.
+- A failed deployment now exits with code 8.
+- `zy invoke --stream` prints the function's output instead of raw events, and fails when the run fails.
+- `[functions.<name>.example]` in `zylora.toml` sets the example request the dashboard shows; templates include one.
+
 ## 0.3.2 (2026-12-16)
 
 - `zy reservations attach` and `detach`: run a function on reserved GPUs.

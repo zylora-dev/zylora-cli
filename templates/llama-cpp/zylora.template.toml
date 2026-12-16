@@ -6,6 +6,7 @@ summary = "OpenAI-compatible chat API for a GGUF model from Hugging Face. Good f
 category = "llm"
 mode = "container"
 gpu_tested = true
+example = '{"messages": [{"role": "user", "content": "Say hello"}], "max_tokens": 128}'
 
 [requirements]
 gpu = ["l4", "t4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]

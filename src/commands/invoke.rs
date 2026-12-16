@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 use crate::client::ApiClient;
 use crate::config;
+use crate::error::{ApiErrorDetail, CliError};
 use crate::output::OutputFormat;
 use crate::style;
 
@@ -80,7 +81,7 @@ pub async fn run(args: InvokeArgs, format: OutputFormat) -> Result<()> {
     }
 
     if args.stream {
-        return invoke_stream(&client, &args.function, &input).await;
+        return invoke_stream(&client, &args.function, &input, format).await;
     }
 
     // Sync invocation
@@ -148,19 +149,16 @@ async fn invoke_async(
     Ok(())
 }
 
-/// Streaming invocation — print tokens as they arrive via SSE.
+/// Streaming invocation: progress events go to stderr, the result to stdout.
 async fn invoke_stream(
     client: &ApiClient,
     function: &str,
     input: &serde_json::Value,
+    format: OutputFormat,
 ) -> Result<()> {
     let resp = client
         .post_raw(&format!("/v1/functions/{function}/invoke/stream"), input)
         .await?;
-
-    if !resp.status().is_success() {
-        anyhow::bail!("Stream invocation failed: HTTP {}", resp.status());
-    }
 
     let mut stream = resp.bytes_stream();
     let mut buffer = String::new();
@@ -172,38 +170,67 @@ async fn invoke_stream(
         while let Some(pos) = buffer.find("\n\n") {
             let event = buffer[..pos].to_string();
             buffer = buffer[pos + 2..].to_string();
-
-            for line in event.lines() {
-                if let Some(data) = line.strip_prefix("data: ") {
-                    if data == "[DONE]" {
-                        println!();
-                        return Ok(());
-                    }
-                    // Parse SSE data — may be JSON with a "token" field
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
-                        if let Some(token) = val["token"].as_str() {
-                            print!("{token}");
-                        } else if let Some(text) = val["text"].as_str() {
-                            print!("{text}");
-                        } else {
-                            print!("{data}");
-                        }
-                    } else {
-                        print!("{data}");
-                    }
-                }
+            if handle_event(&event, format)? {
+                return Ok(());
             }
         }
     }
 
-    println!();
-    Ok(())
+    anyhow::bail!("The stream ended before the function returned a result")
+}
+
+/// Handle one SSE event; `true` once the result has been printed.
+fn handle_event(event: &str, format: OutputFormat) -> Result<bool> {
+    let mut name = "";
+    let mut data = String::new();
+    for line in event.lines() {
+        if let Some(value) = line.strip_prefix("event:") {
+            name = value.trim();
+        } else if let Some(value) = line.strip_prefix("data:") {
+            data.push_str(value.strip_prefix(' ').unwrap_or(value));
+        }
+    }
+    if data.is_empty() {
+        return Ok(false);
+    }
+    let body: serde_json::Value = serde_json::from_str(&data).unwrap_or_default();
+    match name {
+        "output" => {
+            match format {
+                OutputFormat::Table => {
+                    println!("{}", serde_json::to_string_pretty(&body["output"])?);
+                }
+                _ => crate::output::print_json(&body, format)?,
+            }
+            Ok(true)
+        }
+        "error" => Err(CliError::Api(ApiErrorDetail {
+            status: 0,
+            code: body["code"].as_str().unwrap_or("function_error").into(),
+            message: body["error"].as_str().unwrap_or("The run failed").into(),
+            hint: None,
+            request_id: None,
+        })
+        .into()),
+        "queued" => {
+            if let Some(position) = body["queue_position"].as_u64() {
+                eprintln!(
+                    "{}",
+                    style::dim(&format!("Waiting for a GPU (position {position})"))
+                );
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// Resolve input from --input flag or stdin.
 fn resolve_input(input: Option<String>) -> Result<serde_json::Value> {
+    let invalid =
+        |from: &str, e: serde_json::Error| CliError::Usage(format!("Invalid JSON {from}: {e}"));
     if let Some(ref input_str) = input {
-        return serde_json::from_str(input_str).context("Invalid JSON input");
+        return Ok(serde_json::from_str(input_str).map_err(|e| invalid("in --input", e))?);
     }
 
     // Check if stdin has data (not a terminal)
@@ -211,7 +238,7 @@ fn resolve_input(input: Option<String>) -> Result<serde_json::Value> {
         let mut buf = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
         if !buf.trim().is_empty() {
-            return serde_json::from_str(&buf).context("Invalid JSON from stdin");
+            return Ok(serde_json::from_str(&buf).map_err(|e| invalid("on stdin", e))?);
         }
     }
 
@@ -266,17 +293,18 @@ fn print_run(run: &serde_json::Value) {
     }
 }
 
-pub async fn logs(args: LogsArgs) -> Result<()> {
+pub async fn logs(args: LogsArgs, format: OutputFormat) -> Result<()> {
     let token = config::require_token()?;
     let client = ApiClient::new(token)?;
     let path = format!("/v1/functions/{}/logs", args.function);
     let cutoff = parse_since(&args.since).map(|d| chrono::Utc::now() - d);
 
     if args.build {
-        return print_build_log(&client, &args.function).await;
+        return print_build_log(&client, &args.function, format).await;
     }
 
     let mut seen = std::collections::HashSet::new();
+    let mut listed = Vec::new();
     loop {
         let body: serde_json::Value = client.get(&path).await?;
         let mut runs: Vec<&serde_json::Value> = body
@@ -312,9 +340,17 @@ pub async fn logs(args: LogsArgs) -> Result<()> {
                     continue;
                 }
             }
-            print_run(run);
+            match format {
+                OutputFormat::Table => print_run(run),
+                // Following: one object per line as runs arrive.
+                _ if args.follow => println!("{run}"),
+                _ => listed.push(run.clone()),
+            }
         }
         if !args.follow {
+            if format != OutputFormat::Table {
+                return crate::output::print_json(&serde_json::Value::Array(listed), format);
+            }
             if seen.is_empty() {
                 println!(
                     "{}",
@@ -328,7 +364,7 @@ pub async fn logs(args: LogsArgs) -> Result<()> {
 }
 
 /// Print the newest deployment's build output, or why it failed.
-async fn print_build_log(client: &ApiClient, function: &str) -> Result<()> {
+async fn print_build_log(client: &ApiClient, function: &str, format: OutputFormat) -> Result<()> {
     let list: serde_json::Value = client
         .get(&format!("/v1/functions/{function}/deployments"))
         .await?;
@@ -337,6 +373,9 @@ async fn print_build_log(client: &ApiClient, function: &str) -> Result<()> {
         .and_then(|v| v.as_array())
         .and_then(|a| a.first())
     else {
+        if format != OutputFormat::Table {
+            return crate::output::print_json(&serde_json::Value::Null, format);
+        }
         println!("{}", style::dim("No deployments yet. Run `zy deploy`."));
         return Ok(());
     };
@@ -345,6 +384,9 @@ async fn print_build_log(client: &ApiClient, function: &str) -> Result<()> {
         .and_then(|v| v.as_str())
         .unwrap_or_default();
     let logs: serde_json::Value = client.get(&format!("/v1/deployments/{id}/logs")).await?;
+    if format != OutputFormat::Table {
+        return crate::output::print_json(&logs, format);
+    }
     println!(
         "Deployment {} ({})",
         latest

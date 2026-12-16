@@ -6,6 +6,7 @@ summary = "Generate images from a text prompt with Stable Diffusion XL."
 category = "image"
 mode = "function"
 gpu_tested = true
+example = '{"prompt": "a lighthouse at dusk, oil painting"}'
 
 [requirements]
 gpu = ["l4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]

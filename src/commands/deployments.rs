@@ -58,14 +58,9 @@ pub async fn run(cmd: DeploymentsCommand, format: OutputFormat) -> Result<()> {
                 .get(&format!("/v1/deployments/{deployment_id}/logs"))
                 .await?;
 
-            if let Some(lines) = logs["lines"].as_array() {
-                for line in lines {
-                    if let Some(text) = line.as_str() {
-                        println!("{text}");
-                    }
-                }
-            } else {
-                crate::output::print_json(&logs, format)?;
+            match (format, logs["logs"].as_str()) {
+                (OutputFormat::Table, Some(text)) => println!("{text}"),
+                _ => crate::output::print_json(&logs, format)?,
             }
         }
 
@@ -83,12 +78,15 @@ pub async fn run(cmd: DeploymentsCommand, format: OutputFormat) -> Result<()> {
             spinner.finish_and_clear();
 
             let new_deployment = resp["deployment_id"].as_str().unwrap_or("?");
-            println!(
-                "{}",
-                style::success(&format!(
-                    "Rolled back {function} to v{to} (deployment: {new_deployment})"
-                ))
-            );
+            crate::output::done(
+                format,
+                &format!("Rolled back {function} to v{to} (deployment: {new_deployment})"),
+                serde_json::json!({
+                    "function": function,
+                    "version": to,
+                    "deployment_id": new_deployment,
+                }),
+            )?;
         }
     }
 

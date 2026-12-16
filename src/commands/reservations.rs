@@ -6,7 +6,6 @@ use tabled::Tabled;
 use crate::client::ApiClient;
 use crate::config;
 use crate::output::OutputFormat;
-use crate::style;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum Term {
@@ -173,12 +172,8 @@ fn check_function(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn confirm(yes: bool, prompt: &str) -> bool {
-    yes || dialoguer::Confirm::new()
-        .with_prompt(prompt)
-        .default(false)
-        .interact()
-        .unwrap_or(false)
+fn confirm(yes: bool, prompt: &str) -> Result<bool> {
+    crate::contract::confirm(yes, prompt, false)
 }
 
 fn show(reservation: &Reservation, format: OutputFormat) -> Result<()> {
@@ -219,8 +214,8 @@ pub async fn run(cmd: ReservationsCommand, format: OutputFormat, yes: bool) -> R
                 term.as_str(),
                 term.as_str()
             );
-            if !confirm(yes, &prompt) {
-                println!("Cancelled. Nothing was reserved. Use --yes to skip this question.");
+            if !confirm(yes, &prompt)? {
+                eprintln!("Cancelled. Nothing was reserved.");
                 return Ok(());
             }
             let created: Reservation = client
@@ -246,9 +241,9 @@ pub async fn run(cmd: ReservationsCommand, format: OutputFormat, yes: bool) -> R
                 bail!("nothing to change: pass --count or --auto-renew");
             }
             if count.is_some()
-                && !confirm(yes, "Changing the GPU count changes what you pay. Go on?")
+                && !confirm(yes, "Changing the GPU count changes what you pay. Go on?")?
             {
-                println!("Cancelled. Nothing was changed. Use --yes to skip this question.");
+                eprintln!("Cancelled. Nothing was changed.");
                 return Ok(());
             }
             let mut body = serde_json::Map::new();
@@ -290,12 +285,16 @@ pub async fn run(cmd: ReservationsCommand, format: OutputFormat, yes: bool) -> R
             if !confirm(
                 yes,
                 "Cancel this reservation? The GPUs are released at once and the current day stays billed",
-            ) {
-                println!("Kept.");
+            )? {
+                eprintln!("Kept.");
                 return Ok(());
             }
             client.delete(&format!("/v1/reservations/{id}")).await?;
-            println!("{}", style::success("Reservation cancelled."));
+            crate::output::done(
+                format,
+                "Reservation cancelled.",
+                serde_json::json!({ "cancelled": id }),
+            )?;
         }
     }
     Ok(())

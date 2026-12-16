@@ -119,14 +119,14 @@ impl Cli {
 
         match self.command {
             Command::Login => auth::login().await,
-            Command::Logout => auth::logout(),
+            Command::Logout => auth::logout(format),
             Command::Whoami => auth::whoami(format).await,
-            Command::Doctor => doctor::run().await,
+            Command::Doctor => doctor::run(format).await,
             Command::Init(args) => init::run(args).await,
             Command::Templates(cmd) => templates::run(cmd, format),
             Command::Deploy(args) => deploy::run(args, format).await,
             Command::Invoke(args) => invoke::run(args, format).await,
-            Command::Logs(args) => invoke::logs(args).await,
+            Command::Logs(args) => invoke::logs(args, format).await,
             Command::Functions(cmd) => functions::run(cmd, format, yes).await,
             Command::Models(cmd) => models::run(cmd, format, yes).await,
             Command::Deployments(cmd) => deployments::run(cmd, format).await,

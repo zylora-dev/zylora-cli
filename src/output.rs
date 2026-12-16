@@ -50,6 +50,15 @@ pub fn print_item<T: Serialize + std::fmt::Display>(item: &T, format: OutputForm
     Ok(())
 }
 
+/// Say that a change was made: a sentence for people, the same facts as data for scripts.
+pub fn done(format: OutputFormat, message: &str, value: serde_json::Value) -> Result<()> {
+    match format {
+        OutputFormat::Table => println!("{}", crate::style::success(message)),
+        _ => print_json(&value, format)?,
+    }
+    Ok(())
+}
+
 /// Print a raw JSON value in the requested format.
 pub fn print_json(value: &serde_json::Value, format: OutputFormat) -> Result<()> {
     match format {

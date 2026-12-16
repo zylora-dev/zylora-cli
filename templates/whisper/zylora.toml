@@ -8,3 +8,7 @@ runtime = "python312"
 timeout_seconds = 300
 min_instances = 0
 max_instances = 1
+
+# A request this function accepts; the dashboard shows it with the invoke snippets.
+[functions.{{function}}.example]
+audio_url = "https://github.com/openai/whisper/raw/main/tests/jfk.flac"

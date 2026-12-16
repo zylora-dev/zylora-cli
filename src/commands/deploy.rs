@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 use crate::client::ApiClient;
 use crate::config;
+use crate::error::{ApiErrorDetail, CliError};
 use crate::output::OutputFormat;
 use crate::style;
 
@@ -69,16 +70,18 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
 
     let mode = fn_config.mode.as_deref().unwrap_or("function");
     if !matches!(mode, "function" | "container" | "dockerfile") {
-        anyhow::bail!(
+        return Err(CliError::Usage(format!(
             "Unknown mode \"{mode}\" for '{fn_name}' (expected function, container or dockerfile)"
-        );
+        ))
+        .into());
     }
     let is_container = mode == "container";
     let is_dockerfile = mode == "dockerfile";
     if is_container && fn_config.image.as_deref().unwrap_or("").is_empty() {
-        anyhow::bail!(
+        return Err(CliError::Usage(format!(
             "Function '{fn_name}' has mode = \"container\" but no `image` in zylora.toml"
-        );
+        ))
+        .into());
     }
 
     // Bundle the project source (container mode runs a published image: nothing to upload)
@@ -137,6 +140,9 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     if !fn_config.env.is_empty() {
         form = form.text("environment", serde_json::to_string(&fn_config.env)?);
     }
+    if let Some(example) = &fn_config.example {
+        form = form.text("example_input", serde_json::to_string(example)?);
+    }
 
     let deploy_resp: serde_json::Value = client
         .upload(&format!("/v1/functions/{fn_name}/deploy"), form)
@@ -145,7 +151,7 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     let deployment_id = deploy_resp["deployment_id"].as_str().unwrap_or("unknown");
 
     spinner.finish_and_clear();
-    println!("{}", style::dim("Build logs:"));
+    eprintln!("{}", style::dim("Build logs:"));
 
     // Stream build logs via SSE
     stream_build_logs(&client, deployment_id).await?;
@@ -158,7 +164,7 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
             .get(&format!("/v1/deployments/{deployment_id}"))
             .await?;
         if current.status != last_status {
-            println!("{}", style::dim(&format!("  status: {}", current.status)));
+            eprintln!("{}", style::dim(&format!("  status: {}", current.status)));
             last_status = current.status.clone();
         }
         if !matches!(
@@ -168,7 +174,7 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
             break current;
         }
         if wait_started.elapsed() > std::time::Duration::from_secs(30 * 60) {
-            println!(
+            eprintln!(
                 "{}",
                 style::warning("Still building after 30 minutes; check `zy deployments` later.")
             );
@@ -182,8 +188,8 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
             .await
         {
             if let Some(text) = logs["logs"].as_str().filter(|t| !t.is_empty()) {
-                println!("{}", style::dim("Build output:"));
-                println!("{text}");
+                eprintln!("{}", style::dim("Build output:"));
+                eprintln!("{text}");
             }
         }
     }
@@ -207,6 +213,20 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
             }
         }
         _ => crate::output::print_item(&result, format)?,
+    }
+
+    // A failed deployment must not look like success to a script.
+    if result.status == "failed" {
+        return Err(CliError::Api(ApiErrorDetail {
+            status: 0,
+            code: "build_failed".into(),
+            message: format!("Deployment {deployment_id} of '{fn_name}' failed"),
+            hint: Some(format!(
+                "Read the build output: zy deployments logs {deployment_id}"
+            )),
+            request_id: None,
+        })
+        .into());
     }
 
     Ok(())
@@ -233,7 +253,7 @@ fn resolve_function<'a>(
         .context("No functions defined in zylora.toml")?;
 
     if project.functions.len() > 1 {
-        println!(
+        eprintln!(
             "{}",
             style::warning(&format!(
                 "Multiple functions found. Deploying '{name}'. Use --function to specify."
@@ -350,7 +370,7 @@ async fn stream_build_logs(client: &ApiClient, deployment_id: &str) -> Result<()
         Ok(r) if r.status().is_success() => r,
         _ => {
             // SSE not available — fall back to polling
-            println!(
+            eprintln!(
                 "{}",
                 style::dim("  (build log streaming not available — waiting for completion)")
             );
@@ -375,7 +395,7 @@ async fn stream_build_logs(client: &ApiClient, deployment_id: &str) -> Result<()
                     if data == "[DONE]" {
                         return Ok(());
                     }
-                    println!("  {data}");
+                    eprintln!("  {data}");
                 }
             }
         }

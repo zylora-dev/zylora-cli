@@ -6,6 +6,7 @@ summary = "OpenAI-compatible /v1/embeddings for retrieval and search, served by 
 category = "embeddings"
 mode = "container"
 gpu_tested = true
+example = '{"input": ["first text", "second text"]}'
 
 [requirements]
 # The image is built for this GPU generation only (compute capability 8.9).

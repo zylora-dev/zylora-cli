@@ -61,6 +61,10 @@ pub struct Meta {
     pub mode: String,
     /// Whether this version has been deployed and called on a real GPU.
     pub gpu_tested: bool,
+    /// A request the deployed function accepts, as JSON.
+    #[serde(default, skip_serializing)]
+    #[allow(dead_code)]
+    pub example: String,
 }
 
 #[derive(Debug, Deserialize)]

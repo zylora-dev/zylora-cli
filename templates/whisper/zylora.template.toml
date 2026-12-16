@@ -6,6 +6,7 @@ summary = "Transcribe an audio file, from a URL or base64, with OpenAI's Whisper
 category = "speech"
 mode = "function"
 gpu_tested = true
+example = '{"audio_url": "https://github.com/openai/whisper/raw/main/tests/jfk.flac"}'
 
 [requirements]
 gpu = ["l4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]

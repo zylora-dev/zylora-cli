@@ -5,7 +5,7 @@ title = "llama.cpp server (GGUF)"
 summary = "OpenAI-compatible chat API for a GGUF model from Hugging Face. Good for small and quantised models."
 category = "llm"
 mode = "container"
-gpu_tested = false
+gpu_tested = true
 
 [requirements]
 gpu = ["l4", "t4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]

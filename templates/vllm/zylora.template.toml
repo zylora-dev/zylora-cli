@@ -13,7 +13,7 @@ gpu = ["l4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
 [[params]]
 name = "model"
 description = "Hugging Face model id (must be public and fit in the GPU's memory)"
-default = "Qwen/Qwen2.5-7B-Instruct"
+default = "Qwen/Qwen2.5-1.5B-Instruct"
 
 [[params]]
 name = "max_model_len"

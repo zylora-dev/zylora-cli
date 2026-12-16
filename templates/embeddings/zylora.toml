@@ -3,7 +3,7 @@ name = "{{project}}"
 
 [functions.{{function}}]
 mode = "container"
-image = "ghcr.io/huggingface/text-embeddings-inference:cuda-1.9"
+image = "ghcr.io/huggingface/text-embeddings-inference:89-1.8"
 gpu_type = "{{gpu}}"
 port = 8080
 command = ["--model-id", "{{model}}", "--port", "8080"]

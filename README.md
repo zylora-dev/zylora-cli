@@ -28,6 +28,7 @@ zy invoke my-first-function --input '{"name": "world"}'
 | `zy deploy` | Deploy the current project |
 | `zy invoke` / `zy logs` | Run a function and read its logs |
 | `zy functions`, `zy deployments` | Manage functions, roll back |
+| `zy models` | Upload models, split traffic between versions |
 | `zy billing` | Credits and usage |
 | `zy reservations` | Reserved GPUs |
 | `zy secrets` | Secrets your functions read |
@@ -38,6 +39,16 @@ zy invoke my-first-function --input '{"name": "world"}'
 `zy deploy` leaves `.env` files (`.env`, `.env.*`, `*.env`, except `.example`, `.sample` and `.template`) out of the upload, because they usually hold secrets. Use `zy secrets set` or `[env]` in `zylora.toml`, or pass `--include-env-files`.
 
 Guides and the full command reference are at [docs.zylora.dev](https://docs.zylora.dev/docs/cli). Changes per release are in [CHANGELOG.md](CHANGELOG.md).
+
+## Models
+
+```sh
+zy models push ./my-model --name llama      # uploads only what is not stored yet
+zy models promote llama:v2 --traffic 10     # 10% of new runs, the rest stays
+zy models download llama:v2 --dir ./copy
+```
+
+Name the model in `zylora.toml` (`model = "llama"`, or `"llama:v2"` to pin) and deploy: the files are in `/models` when your function starts. `push` takes weights with their config and tokenizer files (`--all` takes everything) and never takes hidden or `.env` files. Deleting a model needs `zy login`; API keys cannot delete.
 
 ## Scripts, CI and AI agents
 

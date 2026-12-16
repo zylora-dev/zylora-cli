@@ -144,6 +144,8 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     if !fn_config.env.is_empty() {
         form = form.text("environment", serde_json::to_string(&fn_config.env)?);
     }
+    // Always sent: a `model` line removed from zylora.toml removes the model.
+    form = form.text("model", fn_config.model.clone().unwrap_or_default());
     if let Some(example) = &fn_config.example {
         form = form.text("example_input", serde_json::to_string(example)?);
     }

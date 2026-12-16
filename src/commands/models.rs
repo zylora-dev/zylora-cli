@@ -1,251 +1,420 @@
-use anyhow::{Context, Result};
+//! `zy models`: upload model files, share traffic between versions and fetch them back.
+//! Files go straight to storage through signed links; the API never carries them.
+
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
 use clap::Subcommand;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 
 use crate::client::ApiClient;
 use crate::config;
 use crate::output::OutputFormat;
 use crate::style;
 
+/// Parts of a large file sent at the same time; each is held in memory while it is sent.
+const PARTS_AT_ONCE: usize = 3;
+
 #[derive(Debug, Subcommand)]
 pub enum ModelsCommand {
-    /// Upload model weights to Zylora.
+    /// Upload a model (a directory or one file) as a new version.
     Push {
-        /// Path to model directory.
+        /// Model directory or file.
         path: String,
 
-        /// Model name.
+        /// Model name; created when it does not exist yet.
         #[arg(long)]
         name: String,
+
+        /// Upload every file, not only weights and their config and tokenizer files.
+        #[arg(long)]
+        all: bool,
     },
 
     /// List models.
     List,
 
-    /// List model versions.
+    /// List a model's versions.
     Versions {
         /// Model name.
         name: String,
     },
 
-    /// Set traffic percentage for a model version.
+    /// Give a version a share of new runs.
     Promote {
         /// Model name:version (e.g., my-model:v3).
         target: String,
 
-        /// Traffic percentage (0-100).
-        #[arg(long)]
+        /// Percentage of new runs (1-100); the other live versions share the rest.
+        #[arg(long, default_value_t = 100)]
         traffic: u8,
     },
 
-    /// Download model weights locally.
+    /// Download a version's files.
     Download {
         /// Model name:version.
         target: String,
 
-        /// Output directory.
+        /// Directory to put the files in (default: the current one).
         #[arg(long, short)]
-        output: Option<String>,
+        dir: Option<String>,
+    },
+
+    /// Delete a model and its files.
+    Delete {
+        /// Model name.
+        name: String,
     },
 }
 
-#[derive(Debug, Serialize, Deserialize, tabled::Tabled)]
-pub struct ModelRow {
-    pub name: String,
-    pub latest_version: String,
-    pub size: String,
-    pub created_at: String,
+#[derive(Debug, Serialize, tabled::Tabled)]
+struct ModelRow {
+    name: String,
+    versions: i64,
+    live: String,
+    size: String,
+    created_at: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, tabled::Tabled)]
-pub struct ModelVersionRow {
-    pub version: String,
-    pub size: String,
-    pub files: String,
-    pub traffic: String,
-    pub created_at: String,
+#[derive(Debug, Serialize, tabled::Tabled)]
+struct VersionRow {
+    version: String,
+    size: String,
+    format: String,
+    traffic: String,
+    created_at: String,
 }
 
-/// Known model file extensions to include in push.
-const MODEL_EXTENSIONS: &[&str] = &[
-    ".safetensors",
-    ".gguf",
-    ".bin",
-    ".onnx",
-    ".pt",
-    ".pth",
-    ".h5",
-    ".pb",
-];
+#[derive(Debug, Deserialize)]
+struct Page<T> {
+    data: Vec<T>,
+}
 
-/// Config/metadata files to always include.
-const META_FILES: &[&str] = &[
-    "config.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "special_tokens_map.json",
-    "generation_config.json",
-    "preprocessor_config.json",
-    "vocab.json",
-    "merges.txt",
-    "vocab.txt",
-];
+#[derive(Debug, Deserialize)]
+struct Model {
+    id: String,
+    name: String,
+    created_at: String,
+    #[serde(default)]
+    usage: Option<Usage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Usage {
+    version_count: i64,
+    total_size_bytes: i64,
+    live_version: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Version {
+    version: i32,
+    size_bytes: i64,
+    format: Option<String>,
+    traffic_percentage: i32,
+    created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct FileEntry {
+    path: String,
+    size_bytes: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Upload {
+    upload_id: String,
+    files: Vec<FileUpload>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileUpload {
+    path: String,
+    skip: bool,
+    url: Option<String>,
+    multipart: Option<Multipart>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Multipart {
+    upload_id: String,
+    part_size: u64,
+    part_urls: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Download {
+    files: Vec<DownloadFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadFile {
+    path: String,
+    size_bytes: u64,
+    sha256: String,
+    url: String,
+}
 
 pub async fn run(cmd: ModelsCommand, format: OutputFormat, yes: bool) -> Result<()> {
     let token = config::require_token()?;
     let client = ApiClient::new(token)?;
 
     match cmd {
-        ModelsCommand::Push { path, name } => push(&client, &path, &name, format).await,
+        ModelsCommand::Push { path, name, all } => push(&client, &path, &name, all, format).await,
         ModelsCommand::List => list(&client, format).await,
         ModelsCommand::Versions { name } => versions(&client, &name, format).await,
         ModelsCommand::Promote { target, traffic } => {
             promote(&client, &target, traffic, yes, format).await
         }
-        ModelsCommand::Download { target, output } => {
-            download(&client, &target, output.as_deref(), format).await
+        ModelsCommand::Download { target, dir } => {
+            download(&client, &target, dir.as_deref(), format).await
         }
+        ModelsCommand::Delete { name } => delete(&client, &name, yes, format).await,
     }
 }
 
-/// Push model weights to the registry.
-async fn push(client: &ApiClient, path: &str, name: &str, format: OutputFormat) -> Result<()> {
-    let model_dir = std::path::Path::new(path);
-    if !model_dir.is_dir() {
-        anyhow::bail!("Not a directory: {path}");
-    }
+async fn find(client: &ApiClient, name: &str) -> Result<Option<Model>> {
+    let page: Page<Model> = client.get("/v1/models?per_page=200").await?;
+    Ok(page.data.into_iter().find(|model| model.name == name))
+}
 
-    // Scan for model files
-    let files = scan_model_files(model_dir)?;
+async fn existing(client: &ApiClient, name: &str) -> Result<Model> {
+    find(client, name)
+        .await?
+        .with_context(|| format!("You have no model named \"{name}\" (see `zy models list`)"))
+}
+
+/// Signed links carry their own permission: the API token must not go with them. A large file may
+/// take longer than any fixed limit, so there is no overall timeout.
+fn storage_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(60))
+}
+
+async fn push(
+    client: &ApiClient,
+    path: &str,
+    name: &str,
+    all: bool,
+    format: OutputFormat,
+) -> Result<()> {
+    let files = scan(Path::new(path), all)?;
     if files.is_empty() {
-        anyhow::bail!(
-            "No model files found in {path}. Looking for: {}",
-            MODEL_EXTENSIONS.join(", ")
-        );
+        bail!("No model files found in {path} (--all uploads every file)");
     }
 
-    let total_size: u64 = files.iter().map(|f| f.size).sum();
-    eprintln!(
-        "Found {} files ({:.1} GB)",
-        files.len(),
-        total_size as f64 / 1_073_741_824.0
-    );
-
-    // Compute SHA-256 for each file
     let spinner = style::spinner();
     spinner.set_message("Computing checksums...");
-
-    let mut manifest: Vec<serde_json::Value> = Vec::new();
-    for file in &files {
-        let hash = sha256_file(&file.path)?;
-        manifest.push(serde_json::json!({
-            "path": file.relative_path,
-            "size": file.size,
-            "sha256": hash,
-        }));
+    let mut entries = Vec::with_capacity(files.len());
+    let mut sources: HashMap<String, PathBuf> = HashMap::new();
+    for (relative, source) in files {
+        let (sha256, size_bytes) = sha256_file(&source)?;
+        if size_bytes == 0 {
+            continue;
+        }
+        sources.insert(relative.clone(), source);
+        entries.push(FileEntry {
+            path: relative,
+            size_bytes,
+            sha256,
+        });
     }
     spinner.finish_and_clear();
 
-    // Check which blobs already exist on server
-    let check_resp: serde_json::Value = client
-        .post(
-            &format!("/v1/models/{name}/check-blobs"),
-            &serde_json::json!({ "files": manifest }),
-        )
-        .await?;
-
-    let missing: Vec<&str> = check_resp["missing"]
-        .as_array()
-        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
-        .unwrap_or_default();
-
-    let upload_count = missing.len();
-    let upload_size: u64 = files
-        .iter()
-        .filter(|f| missing.contains(&f.relative_path.as_str()))
-        .map(|f| f.size)
-        .sum();
-
-    if upload_count == 0 {
-        eprintln!(
-            "{}",
-            style::dim("All blobs already uploaded — creating version.")
-        );
-    } else {
-        eprintln!(
-            "Uploading {} new files ({:.1} GB)...",
-            upload_count,
-            upload_size as f64 / 1_073_741_824.0
-        );
-
-        let pb = style::progress_bar(upload_size);
-
-        for file in &files {
-            if !missing.contains(&file.relative_path.as_str()) {
-                continue;
-            }
-
-            pb.set_message(file.relative_path.clone());
-            let bytes = std::fs::read(&file.path)
-                .with_context(|| format!("Failed to read {}", file.path.display()))?;
-
-            let form = reqwest::multipart::Form::new().part(
-                "file",
-                reqwest::multipart::Part::bytes(bytes)
-                    .file_name(file.relative_path.clone())
-                    .mime_str("application/octet-stream")?,
-            );
-
-            client
-                .upload(&format!("/v1/models/{name}/upload"), form)
-                .await?;
-            pb.inc(file.size);
+    let model_id = match find(client, name).await? {
+        Some(model) => model.id,
+        None => {
+            let created: Model = client.post("/v1/models", &json!({ "name": name })).await?;
+            created.id
         }
-
-        pb.finish_and_clear();
-    }
-
-    // Create version
-    let version_resp: serde_json::Value = client
+    };
+    let upload: Upload = client
         .post(
-            &format!("/v1/models/{name}/versions"),
-            &serde_json::json!({ "files": manifest }),
+            &format!("/v1/models/{model_id}/uploads"),
+            &json!({ "files": entries }),
         )
         .await?;
 
-    let version = version_resp["version"].as_str().unwrap_or("?");
-    let total_files = files.len();
+    let total: u64 = entries.iter().map(|file| file.size_bytes).sum();
+    let sizes: HashMap<&str, u64> = entries
+        .iter()
+        .map(|file| (file.path.as_str(), file.size_bytes))
+        .collect();
+    let new_bytes: u64 = upload
+        .files
+        .iter()
+        .filter(|file| !file.skip)
+        .filter_map(|file| sizes.get(file.path.as_str()))
+        .sum();
+    eprintln!(
+        "{} files ({}), {} to upload",
+        entries.len(),
+        human_size(total),
+        human_size(new_bytes)
+    );
+
+    // No read timeout: on a slow line the answer to a large part comes many minutes later.
+    let http = storage_client().build()?;
+    let bar = style::progress_bar(new_bytes);
+    let mut finished = Vec::new();
+    for file in &upload.files {
+        if file.skip {
+            continue;
+        }
+        let source = sources
+            .get(&file.path)
+            .with_context(|| format!("The server asked for an unknown file: {}", file.path))?;
+        let size = sizes[file.path.as_str()];
+        bar.set_message(file.path.clone());
+        if let Some(url) = &file.url {
+            put(&http, url, source, 0, size).await?;
+            bar.inc(size);
+        } else if let Some(multipart) = &file.multipart {
+            let parts: Vec<Value> = stream::iter(multipart.part_urls.iter().enumerate())
+                .map(|(index, url)| {
+                    let (http, bar) = (&http, &bar);
+                    async move {
+                        let offset = index as u64 * multipart.part_size;
+                        let length = multipart.part_size.min(size.saturating_sub(offset));
+                        let etag = put(http, url, source, offset, length).await?;
+                        bar.inc(length);
+                        anyhow::Ok(json!({ "number": index + 1, "etag": etag }))
+                    }
+                })
+                .buffered(PARTS_AT_ONCE)
+                .try_collect()
+                .await?;
+            finished.push(json!({
+                "path": file.path,
+                "upload_id": multipart.upload_id,
+                "parts": parts,
+            }));
+        }
+    }
+    bar.finish_and_clear();
+
+    let version: Version = client
+        .post(
+            &format!(
+                "/v1/models/{model_id}/uploads/{}/complete",
+                upload.upload_id
+            ),
+            &json!({ "multipart": finished }),
+        )
+        .await?;
+
+    let live = if version.traffic_percentage > 0 {
+        "live".to_string()
+    } else {
+        format!(
+            "not live yet: zy models promote {name}:v{}",
+            version.version
+        )
+    };
     crate::output::done(
         format,
         &format!(
-            "Pushed {name} {version} ({total_files} files, {:.1} GB)",
-            total_size as f64 / 1_073_741_824.0
+            "Pushed {name} v{} ({} files, {}), {live}",
+            version.version,
+            entries.len(),
+            human_size(total)
         ),
-        serde_json::json!({
+        json!({
             "model": name,
-            "version": version,
-            "files": total_files,
-            "bytes": total_size,
+            "version": version.version,
+            "files": entries.len(),
+            "bytes": total,
+            "traffic_percentage": version.traffic_percentage,
         }),
-    )?;
-
-    Ok(())
+    )
 }
 
-/// List all models.
+/// `PUT` part of a file, three tries. Returns the `ETag` storage gave it.
+async fn put(
+    http: &reqwest::Client,
+    url: &str,
+    source: &Path,
+    offset: u64,
+    length: u64,
+) -> Result<String> {
+    let mut failure = String::new();
+    for attempt in 1..=3 {
+        let mut bytes = vec![0; usize::try_from(length)?];
+        let mut file = std::fs::File::open(source)
+            .with_context(|| format!("Cannot open {}", source.display()))?;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut bytes)
+            .with_context(|| format!("{} changed while uploading", source.display()))?;
+        // The URL is a credential: errors are reported without it.
+        match http.put(url).body(bytes).send().await {
+            Ok(response) if response.status().is_success() => {
+                return Ok(response
+                    .headers()
+                    .get("etag")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string());
+            }
+            Ok(response) => failure = format!("HTTP {}", response.status()),
+            Err(error) => failure = error.without_url().to_string(),
+        }
+        tokio::time::sleep(Duration::from_secs(attempt * 2)).await;
+    }
+    bail!("Upload of {} failed: {failure}", source.display())
+}
+
 async fn list(client: &ApiClient, format: OutputFormat) -> Result<()> {
-    let models: Vec<ModelRow> = client.get("/v1/models").await?;
-    crate::output::print_list(&models, format)
+    let page: Page<Model> = client.get("/v1/models?per_page=200").await?;
+    let rows: Vec<ModelRow> = page
+        .data
+        .into_iter()
+        .map(|model| {
+            let usage = model.usage;
+            ModelRow {
+                name: model.name,
+                versions: usage.as_ref().map_or(0, |u| u.version_count),
+                live: usage
+                    .as_ref()
+                    .and_then(|u| u.live_version)
+                    .map_or_else(|| "-".to_string(), |v| format!("v{v}")),
+                size: human_size(
+                    usage.map_or(0, |u| u64::try_from(u.total_size_bytes).unwrap_or(0)),
+                ),
+                created_at: model.created_at,
+            }
+        })
+        .collect();
+    crate::output::print_list(&rows, format)
 }
 
-/// List model versions.
 async fn versions(client: &ApiClient, name: &str, format: OutputFormat) -> Result<()> {
-    let versions: Vec<ModelVersionRow> = client.get(&format!("/v1/models/{name}/versions")).await?;
-    crate::output::print_list(&versions, format)
+    let model = existing(client, name).await?;
+    let page: Page<Version> = client
+        .get(&format!("/v1/models/{}/versions", model.id))
+        .await?;
+    let rows: Vec<VersionRow> = page
+        .data
+        .into_iter()
+        .map(|v| VersionRow {
+            version: format!("v{}", v.version),
+            size: human_size(u64::try_from(v.size_bytes).unwrap_or(0)),
+            format: v.format.unwrap_or_else(|| "-".to_string()),
+            traffic: format!("{}%", v.traffic_percentage),
+            created_at: v.created_at,
+        })
+        .collect();
+    crate::output::print_list(&rows, format)
 }
 
-/// Promote a model version to a traffic percentage.
 async fn promote(
     client: &ApiClient,
     target: &str,
@@ -254,8 +423,9 @@ async fn promote(
     format: OutputFormat,
 ) -> Result<()> {
     let (name, version) = parse_target(target)?;
+    let model = existing(client, name).await?;
 
-    let question = format!("Set {name}:{version} to {traffic}% traffic?");
+    let question = format!("Send {traffic}% of new runs to {name}:v{version}?");
     if !crate::contract::confirm(yes, &question, true)? {
         eprintln!("Cancelled.");
         return Ok(());
@@ -263,156 +433,217 @@ async fn promote(
 
     client
         .post_no_response(
-            &format!("/v1/models/{name}/versions/{version}/promote"),
-            &serde_json::json!({ "traffic_percentage": traffic }),
+            &format!("/v1/models/{}/versions/{version}/promote", model.id),
+            &json!({ "traffic_percentage": traffic }),
         )
         .await?;
 
     crate::output::done(
         format,
-        &format!("{name}:{version} → {traffic}% traffic"),
-        serde_json::json!({ "model": name, "version": version, "traffic_percentage": traffic }),
-    )?;
-    Ok(())
+        &format!("{name}:v{version} → {traffic}% of new runs"),
+        json!({ "model": name, "version": version, "traffic_percentage": traffic }),
+    )
 }
 
-/// Download model weights locally.
 async fn download(
     client: &ApiClient,
     target: &str,
-    output: Option<&str>,
+    dir: Option<&str>,
     format: OutputFormat,
 ) -> Result<()> {
     let (name, version) = parse_target(target)?;
-    let out_dir = output.unwrap_or(".");
-    std::fs::create_dir_all(out_dir)?;
-
-    let info: serde_json::Value = client
-        .get(&format!("/v1/models/{name}/versions/{version}"))
+    let model = existing(client, name).await?;
+    let out_dir = dir.unwrap_or(".");
+    let info: Download = client
+        .get(&format!(
+            "/v1/models/{}/versions/{version}/download",
+            model.id
+        ))
         .await?;
 
-    let files = info["files"]
-        .as_array()
-        .context("No files in version info")?;
-
-    let total_size: u64 = files.iter().filter_map(|f| f["size"].as_u64()).sum();
-    let pb = style::progress_bar(total_size);
-
-    for file in files {
-        let path = file["path"].as_str().context("Missing file path")?;
-        let download_url = file["download_url"]
-            .as_str()
-            .context("Missing download URL")?;
-
-        pb.set_message(path.to_string());
-
-        let resp = reqwest::get(download_url)
-            .await
-            .context("Download failed")?;
-        let bytes = resp.bytes().await?;
-
-        let dest = std::path::Path::new(out_dir).join(path);
-        if let Some(parent) = dest.parent() {
+    let http = storage_client()
+        .read_timeout(Duration::from_secs(600))
+        .build()?;
+    let bar = style::progress_bar(info.files.iter().map(|f| f.size_bytes).sum());
+    for file in &info.files {
+        let destination = Path::new(out_dir).join(safe_path(&file.path)?);
+        if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&dest, &bytes)?;
-        pb.inc(bytes.len() as u64);
+        bar.set_message(file.path.clone());
+        let response = http
+            .get(&file.url)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|e| {
+                anyhow::anyhow!("Download of {} failed: {}", file.path, e.without_url())
+            })?;
+        let mut body = response.bytes_stream();
+        let partial = destination.with_extension("part");
+        let mut out = tokio::fs::File::create(&partial).await?;
+        let mut hasher = Sha256::new();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| {
+                anyhow::anyhow!("Download of {} failed: {}", file.path, e.without_url())
+            })?;
+            hasher.update(&chunk);
+            out.write_all(&chunk).await?;
+            bar.inc(chunk.len() as u64);
+        }
+        out.flush().await?;
+        drop(out);
+        if hex(&hasher.finalize()) != file.sha256 {
+            std::fs::remove_file(&partial)?;
+            bail!("{} does not match its checksum", file.path);
+        }
+        std::fs::rename(&partial, &destination)?;
     }
+    bar.finish_and_clear();
 
-    pb.finish_and_clear();
     crate::output::done(
         format,
         &format!(
-            "Downloaded {name}:{version} to {out_dir} ({} files)",
-            files.len()
+            "Downloaded {name}:v{version} to {out_dir} ({} files)",
+            info.files.len()
         ),
-        serde_json::json!({
-            "model": name,
-            "version": version,
-            "directory": out_dir,
-            "files": files.len(),
-        }),
-    )?;
-    Ok(())
+        json!({ "model": name, "version": version, "directory": out_dir, "files": info.files.len() }),
+    )
+}
+
+async fn delete(client: &ApiClient, name: &str, yes: bool, format: OutputFormat) -> Result<()> {
+    let model = existing(client, name).await?;
+    let question = format!("Delete {name} and all its versions?");
+    if !crate::contract::confirm(yes, &question, false)? {
+        eprintln!("Cancelled.");
+        return Ok(());
+    }
+    client.delete(&format!("/v1/models/{}", model.id)).await?;
+    crate::output::done(
+        format,
+        &format!("Deleted {name}"),
+        json!({ "model": name, "deleted": true }),
+    )
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-struct ModelFile {
-    path: std::path::PathBuf,
-    relative_path: String,
-    size: u64,
-}
+/// Extensions of weights and of the config and tokenizer files that go with them.
+const MODEL_EXTENSIONS: &[&str] = &[
+    "safetensors",
+    "gguf",
+    "bin",
+    "onnx",
+    "pt",
+    "pth",
+    "h5",
+    "pb",
+    "ckpt",
+    "json",
+    "txt",
+    "model",
+    "jinja",
+    "tiktoken",
+];
 
-fn scan_model_files(dir: &std::path::Path) -> Result<Vec<ModelFile>> {
+/// The files to upload as `(path inside the model, file on disk)`. Hidden files and folders are
+/// never taken: that is where keys and `.env` files live.
+fn scan(root: &Path, all: bool) -> Result<Vec<(String, PathBuf)>> {
+    if root.is_file() {
+        let name = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("The file name is not text")?;
+        return Ok(vec![(name.to_string(), root.to_path_buf())]);
+    }
+    if !root.is_dir() {
+        bail!("Not a file or directory: {}", root.display());
+    }
     let mut files = Vec::new();
-    scan_dir_recursive(dir, dir, &mut files)?;
+    scan_dir(root, root, all, &mut files)?;
+    files.sort();
     Ok(files)
 }
 
-fn scan_dir_recursive(
-    base: &std::path::Path,
-    dir: &std::path::Path,
-    files: &mut Vec<ModelFile>,
-) -> Result<()> {
+fn scan_dir(base: &Path, dir: &Path, all: bool, files: &mut Vec<(String, PathBuf)>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_dir() {
-            scan_dir_recursive(base, &path, files)?;
+        let path = entry?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with('.') || name.ends_with(".env") || name == "__pycache__" {
             continue;
         }
-
-        let relative = path
-            .strip_prefix(base)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-
-        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-
-        let is_model = MODEL_EXTENSIONS.iter().any(|ext| file_name.ends_with(ext));
-        let is_meta = META_FILES.contains(&file_name);
-
-        if is_model || is_meta {
-            let size = path.metadata()?.len();
-            files.push(ModelFile {
-                path,
-                relative_path: relative,
-                size,
-            });
+        if path.is_dir() {
+            scan_dir(base, &path, all, files)?;
+            continue;
+        }
+        let wanted = all
+            || path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| MODEL_EXTENSIONS.contains(&e));
+        if wanted {
+            let relative = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            files.push((relative, path));
         }
     }
     Ok(())
 }
 
-fn sha256_file(path: &std::path::Path) -> Result<String> {
-    use std::io::Read;
+/// A path from the server, kept inside the output directory.
+fn safe_path(path: &str) -> Result<&Path> {
+    let parsed = Path::new(path);
+    if path.is_empty()
+        || !parsed
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        bail!("Unsafe file path from the server: {path}");
+    }
+    Ok(parsed)
+}
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sha256_file(path: &Path) -> Result<(String, u64)> {
     let mut file =
         std::fs::File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
     let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 8192];
+    let mut buffer = vec![0u8; 1024 * 1024];
+    let mut size = 0;
     loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
             break;
         }
-        hasher.update(&buffer[..n]);
+        size += read as u64;
+        hasher.update(&buffer[..read]);
     }
-    let hash = hasher.finalize();
-    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(hex)
+    Ok((hex(&hasher.finalize()), size))
 }
 
-/// Parse "model:version" target string.
-fn parse_target(target: &str) -> Result<(&str, &str)> {
-    let parts: Vec<&str> = target.splitn(2, ':').collect();
-    if parts.len() != 2 {
-        anyhow::bail!("Invalid target format. Expected name:version (e.g., my-model:v3)");
+fn human_size(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.1} MB")
     }
-    Ok((parts[0], parts[1]))
+}
+
+/// `name:v3` or `name:3`.
+fn parse_target(target: &str) -> Result<(&str, u32)> {
+    let parsed = target.split_once(':').and_then(|(name, version)| {
+        let number = version.strip_prefix('v').unwrap_or(version);
+        Some((name, number.parse().ok()?))
+    });
+    parsed.context("Invalid target format. Expected name:version (e.g., my-model:v3)")
 }
 
 #[cfg(test)]
@@ -420,14 +651,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_model_target() {
-        let (name, ver) = parse_target("my-model:v3").unwrap();
-        assert_eq!(name, "my-model");
-        assert_eq!(ver, "v3");
+    fn targets_name_a_version() {
+        assert_eq!(parse_target("my-model:v3").unwrap(), ("my-model", 3));
+        assert_eq!(parse_target("my-model:3").unwrap(), ("my-model", 3));
+        assert!(parse_target("no-version").is_err());
+        assert!(parse_target("m:latest").is_err());
     }
 
     #[test]
-    fn parse_target_invalid() {
-        assert!(parse_target("no-version").is_err());
+    fn downloads_stay_inside_the_output_folder() {
+        assert!(safe_path("sub/model.bin").is_ok());
+        for bad in ["", "../x", "a/../../x", "/etc/passwd"] {
+            assert!(safe_path(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hidden_and_env_files_are_never_uploaded() {
+        let dir = std::env::temp_dir().join(format!("zy-models-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("tokenizer")).unwrap();
+        for file in [
+            "model.safetensors",
+            "tokenizer/vocab.json",
+            ".env",
+            "prod.env",
+            ".git/config.json",
+            "notes.py",
+        ] {
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        let names = |all| -> Vec<String> {
+            scan(&dir, all)
+                .unwrap()
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect()
+        };
+        assert_eq!(names(false), ["model.safetensors", "tokenizer/vocab.json"]);
+        assert_eq!(
+            names(true),
+            ["model.safetensors", "notes.py", "tokenizer/vocab.json"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

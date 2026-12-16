@@ -8,6 +8,7 @@ mod config;
 mod error;
 mod output;
 mod style;
+mod templates;
 
 #[tokio::main]
 async fn main() {

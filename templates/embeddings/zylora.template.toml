@@ -1,0 +1,22 @@
+[template]
+id = "embeddings"
+version = "1.0.0"
+title = "Text embeddings"
+summary = "OpenAI-compatible /v1/embeddings for retrieval and search, served by Text Embeddings Inference."
+category = "embeddings"
+mode = "container"
+gpu_tested = false
+
+[requirements]
+gpu = ["l4", "t4", "rtx4090", "l40s", "a100_40gb"]
+
+[[params]]
+name = "model"
+description = "Hugging Face embedding model id (must be public)"
+default = "BAAI/bge-small-en-v1.5"
+
+[[files]]
+path = "zylora.toml"
+
+[[files]]
+path = "README.md"

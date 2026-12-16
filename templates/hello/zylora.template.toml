@@ -1,0 +1,17 @@
+[template]
+id = "hello"
+version = "1.0.0"
+title = "Hello function"
+summary = "A minimal Python function. The quickest way to check that deploys work."
+category = "utility"
+mode = "function"
+gpu_tested = false
+
+[requirements]
+gpu = ["l4", "t4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
+
+[[files]]
+path = "zylora.toml"
+
+[[files]]
+path = "main.py"

@@ -1,0 +1,28 @@
+[template]
+id = "vllm"
+version = "1.0.0"
+title = "vLLM server"
+summary = "OpenAI-compatible chat API for a Hugging Face model, served by vLLM."
+category = "llm"
+mode = "container"
+gpu_tested = false
+
+[requirements]
+gpu = ["l4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
+
+[[params]]
+name = "model"
+description = "Hugging Face model id (must be public and fit in the GPU's memory)"
+default = "Qwen/Qwen2.5-7B-Instruct"
+
+[[params]]
+name = "max_model_len"
+description = "Context window in tokens"
+type = "int"
+default = "4096"
+
+[[files]]
+path = "zylora.toml"
+
+[[files]]
+path = "README.md"

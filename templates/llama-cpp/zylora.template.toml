@@ -1,0 +1,33 @@
+[template]
+id = "llama-cpp"
+version = "1.0.0"
+title = "llama.cpp server (GGUF)"
+summary = "OpenAI-compatible chat API for a GGUF model from Hugging Face. Good for small and quantised models."
+category = "llm"
+mode = "container"
+gpu_tested = false
+
+[requirements]
+gpu = ["l4", "t4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
+
+[[params]]
+name = "hf_repo"
+description = "Hugging Face repository holding the GGUF file"
+default = "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
+
+[[params]]
+name = "hf_file"
+description = "GGUF file name inside that repository"
+default = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+
+[[params]]
+name = "ctx_size"
+description = "Context window in tokens"
+type = "int"
+default = "4096"
+
+[[files]]
+path = "zylora.toml"
+
+[[files]]
+path = "README.md"

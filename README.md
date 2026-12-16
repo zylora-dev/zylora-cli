@@ -35,6 +35,8 @@ zy invoke my-first-function --input '{"name": "world"}'
 
 `zy <command> --help` lists every option.
 
+Guides and the full command reference are at [docs.zylora.dev](https://docs.zylora.dev/docs/cli). Changes per release are in [CHANGELOG.md](CHANGELOG.md).
+
 ## In CI
 
 Set `ZYLORA_TOKEN` to your token and pass `--yes` to skip confirmation prompts.

@@ -208,9 +208,9 @@ pub async fn run(cmd: BillingCommand, format: OutputFormat) -> Result<()> {
         }
 
         BillingCommand::Budget { amount } => {
-            let cents = (amount * 100.0) as i64;
+            let cents = (amount * 100.0).round() as i64;
             bail!(
-                "Monthly cap updates are not exposed by the current API contract. Configure the cap in the dashboard after support lands. Requested value: {}",
+                "For safety an API key cannot change the spend cap. Set {} in the dashboard: https://app.zylora.dev/billing",
                 style::format_credits(cents)
             );
         }

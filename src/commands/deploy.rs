@@ -26,6 +26,10 @@ pub struct DeployArgs {
     /// Override minimum instances.
     #[arg(long)]
     pub min_instances: Option<u32>,
+
+    /// Upload `.env` files too. They are left out by default because they usually hold secrets.
+    #[arg(long)]
+    pub include_env_files: bool,
 }
 
 #[derive(Debug, Deserialize, serde::Serialize)]
@@ -88,7 +92,7 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     let bundle = if is_container {
         Vec::new()
     } else {
-        bundle_project()?
+        bundle_project(args.include_env_files)?
     };
     spinner.set_message("Uploading...");
 
@@ -265,7 +269,7 @@ fn resolve_function<'a>(
 }
 
 /// Bundle the current project directory into a tar.gz byte vector.
-fn bundle_project() -> Result<Vec<u8>> {
+fn bundle_project(include_env_files: bool) -> Result<Vec<u8>> {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
@@ -273,24 +277,58 @@ fn bundle_project() -> Result<Vec<u8>> {
     let ignore_patterns = load_ignore_patterns(&cwd);
 
     let mut buf = Vec::new();
+    let mut skipped = Vec::new();
     {
         let encoder = GzEncoder::new(&mut buf, Compression::fast());
         let mut archive = tar::Builder::new(encoder);
 
-        add_files_to_tar(&cwd, &cwd, &ignore_patterns, &mut archive)?;
+        let mut rules = Rules {
+            ignores: &ignore_patterns,
+            include_env_files,
+            skipped: &mut skipped,
+        };
+        add_files_to_tar(&cwd, &cwd, &mut rules, &mut archive)?;
 
         let encoder = archive.into_inner()?;
         encoder.finish()?;
     }
 
+    if !skipped.is_empty() {
+        skipped.sort();
+        eprintln!(
+            "{}",
+            style::warning(&format!(
+                "Not uploaded, because they usually hold secrets: {}. Set values with `zy secrets set` \
+                 or `[env]` in zylora.toml, or pass --include-env-files.",
+                skipped.join(", ")
+            ))
+        );
+    }
+
     Ok(buf)
+}
+
+/// What stays out of the bundle, and what was left out for being an env file.
+struct Rules<'a> {
+    ignores: &'a [String],
+    include_env_files: bool,
+    skipped: &'a mut Vec<String>,
+}
+
+/// `.env`, `.env.local`, `prod.env` and the like. Example files carry no real values.
+fn is_env_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let example = [".example", ".sample", ".template"]
+        .iter()
+        .any(|suffix| name.ends_with(suffix));
+    !example && (name == ".env" || name.starts_with(".env.") || name.ends_with(".env"))
 }
 
 /// Recursively add files to the tar archive, respecting ignore patterns.
 fn add_files_to_tar(
     base: &std::path::Path,
     dir: &std::path::Path,
-    ignores: &[String],
+    rules: &mut Rules<'_>,
     archive: &mut tar::Builder<flate2::write::GzEncoder<&mut Vec<u8>>>,
 ) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
@@ -302,12 +340,16 @@ fn add_files_to_tar(
             .to_string_lossy()
             .replace('\\', "/");
 
-        if should_ignore(&relative, ignores) {
+        if should_ignore(&relative, rules.ignores) {
+            continue;
+        }
+        if !rules.include_env_files && is_env_file(&entry.file_name().to_string_lossy()) {
+            rules.skipped.push(relative);
             continue;
         }
 
         if path.is_dir() {
-            add_files_to_tar(base, &path, ignores, archive)?;
+            add_files_to_tar(base, &path, rules, archive)?;
         } else {
             archive
                 .append_path_with_name(&path, &relative)
@@ -402,4 +444,25 @@ async fn stream_build_logs(client: &ApiClient, deployment_id: &str) -> Result<()
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_files_are_recognised() {
+        for name in [".env", ".ENV", ".env.local", ".env.production", "prod.env"] {
+            assert!(is_env_file(name), "{name}");
+        }
+        for name in [
+            ".env.example",
+            ".env.sample",
+            "env.py",
+            "environment.yml",
+            ".envrc",
+        ] {
+            assert!(!is_env_file(name), "{name}");
+        }
+    }
 }

@@ -35,6 +35,8 @@ zy invoke my-first-function --input '{"name": "world"}'
 
 `zy <command> --help` lists every option.
 
+`zy deploy` leaves `.env` files (`.env`, `.env.*`, `*.env`, except `.example`, `.sample` and `.template`) out of the upload, because they usually hold secrets. Use `zy secrets set` or `[env]` in `zylora.toml`, or pass `--include-env-files`.
+
 Guides and the full command reference are at [docs.zylora.dev](https://docs.zylora.dev/docs/cli). Changes per release are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Scripts, CI and AI agents

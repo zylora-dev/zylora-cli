@@ -167,7 +167,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "deploy_project",
         description: "Deploy the project in a directory and wait for the build. Uploads that \
-directory except what .zyloraignore lists, so check it holds no secrets. Spends credits once it runs.",
+directory except .env files and what .zyloraignore lists, so check it holds no secrets. Spends credits once it runs.",
         writes: true,
         params: &[
             (

@@ -64,6 +64,6 @@ name = "world"
 ```
 
 For an existing image set `mode = "container"`, `image`, `port` and `invoke_path`; for your own Dockerfile set `mode = "dockerfile"`.
-Both need a paid plan. Secrets: `zy secrets set NAME` (value on stdin).
+Both need a paid plan. Secrets: `zy secrets set NAME` (value on stdin). `.env` files are not uploaded by `zy deploy`; do not add `--include-env-files` unless the user asks.
 
 Full reference: https://docs.zylora.dev/llms.txt

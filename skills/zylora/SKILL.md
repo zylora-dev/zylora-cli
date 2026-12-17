@@ -43,7 +43,8 @@ A first call starts a GPU and can take minutes. For long work use `zy invoke my-
 ## Ask the user first
 
 Never do these without the user asking for that exact thing: `zy functions delete`, `zy secrets delete`,
-`zy reservations create|update|cancel`, raising `min_instances` or `max_instances`, `zy models promote`.
+`zy reservations create|update|cancel`, raising `min_instances` or `max_instances`, `zy models promote`,
+`zy models delete`.
 `--yes` answers the confirmation for you, so add it only after the user has agreed.
 
 ## zylora.toml
@@ -64,6 +65,7 @@ name = "world"
 ```
 
 For an existing image set `mode = "container"`, `image`, `port` and `invoke_path`; for your own Dockerfile set `mode = "dockerfile"`.
-Both need a paid plan. Secrets: `zy secrets set NAME` (value on stdin). `.env` files are not uploaded by `zy deploy`; do not add `--include-env-files` unless the user asks.
+Both need a paid plan.
+Model weights: `zy models push ./dir --name my-model`, then `model = "my-model"` in the function; the files are in `/models`. Secrets: `zy secrets set NAME` (value on stdin). `.env` files are not uploaded by `zy deploy`; do not add `--include-env-files` unless the user asks.
 
 Full reference: https://docs.zylora.dev/llms.txt

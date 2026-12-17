@@ -114,6 +114,10 @@ pub struct FunctionConfig {
     /// Container mode: keep downloaded model files between cold starts.
     #[serde(default)]
     pub model_cache: bool,
+    /// A model pushed with `zy models push`: `name`, or `name:v2` to pin a version. Its files
+    /// are in `/models` when the function starts.
+    #[serde(default)]
+    pub model: Option<String>,
     pub gpu_type: String,
 
     #[serde(default)]

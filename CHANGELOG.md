@@ -3,6 +3,8 @@
 ## 0.4.1 (unreleased)
 
 - `zy deploy` no longer uploads `.env` files (`.env`, `.env.*`, `*.env`; example files still go). It lists what it left out. `--include-env-files` restores the old behaviour.
+- `zy models` works: `push` (large files in parts), `list`, `versions`, `promote --traffic`, `download --dir`, `delete`. Before, it called routes that did not exist.
+- `model = "name"` or `"name:v2"` in `zylora.toml` puts a model's files in `/models`.
 
 ## 0.4.0
 

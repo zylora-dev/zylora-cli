@@ -29,6 +29,9 @@ pub enum SecretsCommand {
 
 #[derive(Debug, Serialize, Deserialize, tabled::Tabled)]
 pub struct SecretRow {
+    #[tabled(skip)]
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub created_at: String,
     pub updated_at: String,
@@ -60,7 +63,7 @@ pub async fn run(cmd: SecretsCommand, format: OutputFormat, yes: bool) -> Result
         }
 
         SecretsCommand::List => {
-            let secrets: Vec<SecretRow> = client.get("/v1/secrets").await?;
+            let secrets: Vec<SecretRow> = client.get_list("/v1/secrets").await?;
             crate::output::print_list(&secrets, format)?;
         }
 
@@ -70,7 +73,14 @@ pub async fn run(cmd: SecretsCommand, format: OutputFormat, yes: bool) -> Result
                 return Ok(());
             }
 
-            client.delete(&format!("/v1/secrets/{name}")).await?;
+            // The API deletes by ID, so find the account-wide secret with this name first.
+            let secrets: Vec<SecretRow> = client.get_list("/v1/secrets").await?;
+            let secret = secrets.iter().find(|s| s.name == name).ok_or_else(|| {
+                crate::error::CliError::Usage(format!(
+                    "No secret named '{name}'. Run `zy secrets list`."
+                ))
+            })?;
+            client.delete(&format!("/v1/secrets/{}", secret.id)).await?;
             crate::output::done(
                 format,
                 &format!("Secret '{name}' deleted."),

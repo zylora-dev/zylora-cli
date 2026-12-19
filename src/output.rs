@@ -34,6 +34,18 @@ pub fn print_list<T: Serialize + Tabled>(items: &[T], format: OutputFormat) -> R
     Ok(())
 }
 
+/// Print rows as a table only. For commands that print their raw API data when the format is JSON or YAML.
+pub fn print_table<T: Tabled>(items: &[T]) {
+    if items.is_empty() {
+        println!("No results.");
+    } else {
+        println!(
+            "{}",
+            Table::new(items).with(tabled::settings::Style::rounded())
+        );
+    }
+}
+
 /// Print a single item in the requested format.
 pub fn print_item<T: Serialize + std::fmt::Display>(item: &T, format: OutputFormat) -> Result<()> {
     match format {

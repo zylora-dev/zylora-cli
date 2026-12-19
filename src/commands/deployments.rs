@@ -1,6 +1,6 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Subcommand;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::client::ApiClient;
 use crate::config;
@@ -32,13 +32,41 @@ pub enum DeploymentsCommand {
     },
 }
 
-#[derive(Debug, Serialize, Deserialize, tabled::Tabled)]
-pub struct DeploymentRow {
-    pub version: String,
-    pub status: String,
-    pub created_at: String,
-    pub gpu_type: String,
-    pub deployment_id: String,
+#[derive(Debug, Deserialize)]
+struct ApiDeployment {
+    id: String,
+    version: u32,
+    status: String,
+    #[serde(default)]
+    traffic_percentage: u32,
+    #[serde(default)]
+    created_at: String,
+}
+
+#[derive(tabled::Tabled)]
+struct DeploymentRow {
+    #[tabled(rename = "Version")]
+    version: String,
+    #[tabled(rename = "Status")]
+    status: String,
+    #[tabled(rename = "Traffic")]
+    traffic: String,
+    #[tabled(rename = "Created")]
+    created: String,
+    #[tabled(rename = "Deployment ID")]
+    id: String,
+}
+
+impl From<&ApiDeployment> for DeploymentRow {
+    fn from(d: &ApiDeployment) -> Self {
+        Self {
+            version: format!("v{}", d.version),
+            status: style::status(&d.status),
+            traffic: format!("{}%", d.traffic_percentage),
+            created: style::ago(&d.created_at),
+            id: d.id.clone(),
+        }
+    }
 }
 
 pub async fn run(cmd: DeploymentsCommand, format: OutputFormat) -> Result<()> {
@@ -47,10 +75,22 @@ pub async fn run(cmd: DeploymentsCommand, format: OutputFormat) -> Result<()> {
 
     match cmd {
         DeploymentsCommand::List { function } => {
-            let deployments: Vec<DeploymentRow> = client
-                .get(&format!("/v1/functions/{function}/deployments"))
+            let raw: Vec<serde_json::Value> = client
+                .get_list(&format!("/v1/functions/{function}/deployments"))
                 .await?;
-            crate::output::print_list(&deployments, format)?;
+            if format == OutputFormat::Table {
+                let rows = raw
+                    .iter()
+                    .map(|v| {
+                        serde_json::from_value::<ApiDeployment>(v.clone())
+                            .map(|d| DeploymentRow::from(&d))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .context("Failed to parse response")?;
+                crate::output::print_table(&rows);
+            } else {
+                crate::output::print_json(&serde_json::Value::Array(raw), format)?;
+            }
         }
 
         DeploymentsCommand::Logs { deployment_id } => {

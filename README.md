@@ -37,6 +37,12 @@ zy invoke my-first-function --input '{"name": "world"}'
 | `zy reservations` | Reserved GPUs |
 | `zy secrets` | Secrets your functions read |
 | `zy registry` | Saved logins for private container registries (`add`, `rotate`, `list`, `remove`). Set `registry_credential = "name"` next to `image` in `zylora.toml` for a private image. The token is read from a hidden prompt or stdin, never from an argument. |
+| `zy gpus` | GPU types with prices and availability |
+| `zy instances` | The GPUs your functions use right now |
+| `zy jobs get FUNCTION JOB_ID --wait` | Result of a run started with `zy invoke --async` |
+| `zy api GET /v1/functions` | One authenticated API request, printed as JSON |
+| `zy agent` | A guide for AI coding agents: auth, JSON output, exit codes, flows |
+| `zy completions powershell` | Shell completion script (bash, zsh, fish, powershell, elvish) |
 | `zy doctor` | Check your login, project file and plan limits |
 
 `zy <command> --help` lists every option.

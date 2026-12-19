@@ -15,7 +15,6 @@ pub struct ApiClient {
     /// networks have an unreliable IPv6 route and a failed TLS handshake is not retried on IPv4.
     client_v4: Client,
     base_url: String,
-    token: String,
 }
 
 /// Server error response format.
@@ -45,7 +44,6 @@ impl ApiClient {
             client,
             client_v4,
             base_url,
-            token,
         })
     }
 
@@ -96,15 +94,31 @@ impl ApiClient {
         &self.base_url
     }
 
-    /// Return the raw auth token.
-    pub fn token(&self) -> &str {
-        &self.token
-    }
-
     /// GET request, deserialize JSON response.
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let resp = self.request(Method::GET, path, None::<&()>).await?;
         self.handle_response(resp).await
+    }
+
+    /// GET a list. Accepts a bare array or the paginated `{ "data": [...] }` envelope the API uses.
+    pub async fn get_list<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+        let value: serde_json::Value = self.get(path).await?;
+        list_from_value(value)
+    }
+
+    /// Send any request and return the status with the JSON body (or the text if it is not JSON).
+    /// A non-2xx status is returned, not turned into an error, so callers can show the server's message.
+    pub async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(StatusCode, serde_json::Value)> {
+        let resp = self.request(method, path, body).await?;
+        let status = resp.status();
+        let text = resp.text().await.context("Failed to read response")?;
+        let value = serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text));
+        Ok((status, value))
     }
 
     /// GET with query parameters.
@@ -113,18 +127,11 @@ impl ApiClient {
         path: &str,
         params: &[(&str, &str)],
     ) -> Result<T> {
-        let query_string: String = params
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("&");
-        let url = if query_string.is_empty() {
-            format!("{}{path}", self.base_url)
-        } else {
-            format!("{}{path}?{query_string}", self.base_url)
-        };
+        // Build the URL with proper encoding: a bare `+` in a timestamp would be read as a space.
+        let url = reqwest::Url::parse_with_params(&format!("{}{path}", self.base_url), params)
+            .context("Invalid request URL")?;
         let resp = self
-            .send(self.client.get(&url))
+            .send(self.client.get(url))
             .await
             .context("Request failed")?;
         self.handle_response(resp).await
@@ -184,21 +191,33 @@ impl ApiClient {
         Err(self.extract_error(resp, status).await)
     }
 
-    /// Send a multipart form request (for file uploads).
-    pub async fn upload(
-        &self,
-        path: &str,
-        form: reqwest::multipart::Form,
-    ) -> Result<serde_json::Value> {
+    /// Send a multipart form request (for file uploads). The form is built again for the IPv4
+    /// retry, because a form cannot be sent twice.
+    pub async fn upload<F>(&self, path: &str, make_form: F) -> Result<serde_json::Value>
+    where
+        F: Fn() -> Result<reqwest::multipart::Form>,
+    {
         let url = format!("{}{path}", self.base_url);
-        let resp = self
-            .client
-            .post(&url)
-            .multipart(form)
-            .send()
-            .await
-            .context("Upload request failed")?;
+        let first = self.client.post(&url).multipart(make_form()?).send().await;
+        let resp = match first {
+            Err(e) if e.is_connect() => {
+                self.client_v4
+                    .post(&url)
+                    .multipart(make_form()?)
+                    .send()
+                    .await
+            }
+            other => other,
+        }
+        .context("Upload request failed")?;
         self.handle_response(resp).await
+    }
+
+    /// Open a streaming GET (server-sent events). Returns the raw response so the caller can read it.
+    pub async fn get_stream(&self, path: &str, accept: &str) -> reqwest::Result<Response> {
+        let url = format!("{}{path}", self.base_url);
+        self.send(self.client.get(url).header(reqwest::header::ACCEPT, accept))
+            .await
     }
 
     // ── Internal ─────────────────────────────────────────────────────────────
@@ -263,6 +282,19 @@ impl ApiClient {
     }
 }
 
+/// Items from a list response: a bare array, or an object with a `data` array.
+pub fn list_from_value<T: DeserializeOwned>(value: serde_json::Value) -> Result<Vec<T>> {
+    let items = match value {
+        serde_json::Value::Array(_) => value,
+        serde_json::Value::Object(mut map) => map
+            .remove("data")
+            .filter(serde_json::Value::is_array)
+            .context("Unexpected response: expected a list")?,
+        _ => anyhow::bail!("Unexpected response: expected a list"),
+    };
+    serde_json::from_value(items).context("Failed to parse response")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,5 +302,15 @@ mod tests {
     #[test]
     fn default_api_url() {
         assert_eq!(DEFAULT_API_URL, "https://api.zylora.dev");
+    }
+
+    #[test]
+    fn list_accepts_array_and_data_envelope() {
+        let bare: Vec<u32> = list_from_value(serde_json::json!([1, 2])).unwrap();
+        assert_eq!(bare, vec![1, 2]);
+        let page: Vec<u32> =
+            list_from_value(serde_json::json!({"data": [3], "pagination": {}})).unwrap();
+        assert_eq!(page, vec![3]);
+        assert!(list_from_value::<u32>(serde_json::json!({"nope": 1})).is_err());
     }
 }

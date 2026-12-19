@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 (2026-12-19)
+
+Most list and info commands were broken against the live API; this release fixes them and adds a few commands.
+
+- Fixed: `zy functions list`, `zy functions info`, `zy deployments list`, `zy metrics`, `zy secrets list`, `zy registry list` failed to read the API's response. `zy billing usage` failed with a 400 because timestamps were not URL-encoded. `zy secrets delete` used the name where the API wants an ID. The MCP tools `list_functions` and `get_function` hit the same bug.
+- Fixed: a connection that fails (for example a flaky IPv6 route) is retried over IPv4. This now covers `zy deploy` uploads and build logs too.
+- `--output json|yaml` on list commands now prints the API's own objects, with every field.
+- Status words are coloured, times read "3m ago", and functions show the same status as the dashboard (Running, Ready, Scaled to zero, Deploy failed).
+- `zy metrics` reports all runs of the function (the API has no time window); `--period` is ignored.
+- Removed `zy org`: organizations are not available yet, and the route did not exist.
+- New `zy gpus`: GPU types with prices and availability.
+- New `zy instances`: the GPUs your functions use right now.
+- New `zy jobs get FUNCTION JOB_ID [--wait]`: check a run started with `zy invoke --async`.
+- New `zy api METHOD /v1/PATH [--data JSON]`: one authenticated request, printed as JSON.
+- New `zy agent`: a guide for AI coding agents (auth, JSON output, exit codes, common flows).
+- New `zy completions SHELL`: shell completion scripts.
+
 ## 0.6.0 (2026-12-19)
 
 - New `zy functions region NAME [--set auto|us|eu|asia] [--mode prefer|only]`: show or choose where a function runs. Needs a paid plan or purchased credit. `prefer` uses the region first and then anywhere; `only` never leaves it.

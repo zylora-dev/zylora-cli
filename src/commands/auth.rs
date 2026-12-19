@@ -169,52 +169,6 @@ pub fn token(args: AuthArgs) -> Result<()> {
     }
 }
 
-// ── zy org ───────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Subcommand)]
-pub enum OrgCommand {
-    /// List organizations you belong to.
-    List,
-    /// Switch the default organization context.
-    Switch {
-        /// Organization slug.
-        slug: String,
-    },
-}
-
-#[derive(Debug, Deserialize, serde::Serialize, tabled::Tabled)]
-pub struct OrgRow {
-    pub slug: String,
-    pub name: String,
-    pub role: String,
-}
-
-pub async fn org(cmd: OrgCommand, format: OutputFormat) -> Result<()> {
-    let token = config::require_token()?;
-    let client = ApiClient::new(token)?;
-
-    match cmd {
-        OrgCommand::List => {
-            let orgs: Vec<OrgRow> = client.get("/v1/orgs").await?;
-            crate::output::print_list(&orgs, format)?;
-        }
-        OrgCommand::Switch { slug } => {
-            // Validate the org exists
-            let _: serde_json::Value = client.get(&format!("/v1/orgs/{slug}")).await?;
-
-            let mut cfg = config::load_config()?;
-            cfg.defaults.org = Some(slug.clone());
-            config::save_config(&cfg)?;
-            crate::output::done(
-                format,
-                &format!("Switched to org: {slug}"),
-                serde_json::json!({ "org": slug }),
-            )?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

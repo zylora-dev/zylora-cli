@@ -97,68 +97,71 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     spinner.set_message("Uploading...");
 
     // Upload as multipart form
-    let mut form = reqwest::multipart::Form::new()
-        .text("name", fn_name.clone())
-        .text("entry_point", fn_config.entry_point.clone())
-        .text("gpu_type", gpu_type.to_string())
-        .text("timeout_seconds", timeout.to_string())
-        .text(
-            "min_instances",
-            args.min_instances
-                .or(fn_config.min_instances)
-                .unwrap_or(0)
-                .to_string(),
-        );
-    if is_container || is_dockerfile {
-        form = form
-            .text("mode", mode.to_string())
-            .text("port", fn_config.port.unwrap_or(8080).to_string())
-            .text("command", serde_json::to_string(&fn_config.command)?)
-            .text("model_cache", fn_config.model_cache.to_string());
-        if let Some(path) = &fn_config.health_path {
-            form = form.text("health_path", path.clone());
-        }
-        if let Some(path) = &fn_config.invoke_path {
-            form = form.text("invoke_path", path.clone());
-        }
-        if is_container {
-            form = form.text("image", fn_config.image.clone().unwrap_or_default());
-            if let Some(name) = fn_config
-                .registry_credential
-                .as_deref()
-                .filter(|n| !n.is_empty())
-            {
-                form = form.text("registry_credential", name.to_string());
+    let make_form = || -> anyhow::Result<reqwest::multipart::Form> {
+        let mut form = reqwest::multipart::Form::new()
+            .text("name", fn_name.clone())
+            .text("entry_point", fn_config.entry_point.clone())
+            .text("gpu_type", gpu_type.to_string())
+            .text("timeout_seconds", timeout.to_string())
+            .text(
+                "min_instances",
+                args.min_instances
+                    .or(fn_config.min_instances)
+                    .unwrap_or(0)
+                    .to_string(),
+            );
+        if is_container || is_dockerfile {
+            form = form
+                .text("mode", mode.to_string())
+                .text("port", fn_config.port.unwrap_or(8080).to_string())
+                .text("command", serde_json::to_string(&fn_config.command)?)
+                .text("model_cache", fn_config.model_cache.to_string());
+            if let Some(path) = &fn_config.health_path {
+                form = form.text("health_path", path.clone());
             }
-        } else {
-            form = form.text(
-                "dockerfile",
-                fn_config
-                    .dockerfile
-                    .clone()
-                    .unwrap_or_else(|| "Dockerfile".to_string()),
+            if let Some(path) = &fn_config.invoke_path {
+                form = form.text("invoke_path", path.clone());
+            }
+            if is_container {
+                form = form.text("image", fn_config.image.clone().unwrap_or_default());
+                if let Some(name) = fn_config
+                    .registry_credential
+                    .as_deref()
+                    .filter(|n| !n.is_empty())
+                {
+                    form = form.text("registry_credential", name.to_string());
+                }
+            } else {
+                form = form.text(
+                    "dockerfile",
+                    fn_config
+                        .dockerfile
+                        .clone()
+                        .unwrap_or_else(|| "Dockerfile".to_string()),
+                );
+            }
+        }
+        if !is_container {
+            form = form.part(
+                "bundle",
+                reqwest::multipart::Part::bytes(bundle.clone())
+                    .file_name("bundle.tar.gz")
+                    .mime_str("application/gzip")?,
             );
         }
-    }
-    if !is_container {
-        form = form.part(
-            "bundle",
-            reqwest::multipart::Part::bytes(bundle)
-                .file_name("bundle.tar.gz")
-                .mime_str("application/gzip")?,
-        );
-    }
-    if !fn_config.env.is_empty() {
-        form = form.text("environment", serde_json::to_string(&fn_config.env)?);
-    }
-    // Always sent: a `model` line removed from zylora.toml removes the model.
-    form = form.text("model", fn_config.model.clone().unwrap_or_default());
-    if let Some(example) = &fn_config.example {
-        form = form.text("example_input", serde_json::to_string(example)?);
-    }
+        if !fn_config.env.is_empty() {
+            form = form.text("environment", serde_json::to_string(&fn_config.env)?);
+        }
+        // Always sent: a `model` line removed from zylora.toml removes the model.
+        form = form.text("model", fn_config.model.clone().unwrap_or_default());
+        if let Some(example) = &fn_config.example {
+            form = form.text("example_input", serde_json::to_string(example)?);
+        }
+        Ok(form)
+    };
 
     let deploy_resp: serde_json::Value = client
-        .upload(&format!("/v1/functions/{fn_name}/deploy"), form)
+        .upload(&format!("/v1/functions/{fn_name}/deploy"), make_form)
         .await?;
 
     let deployment_id = deploy_resp["deployment_id"].as_str().unwrap_or("unknown");
@@ -405,16 +408,11 @@ fn should_ignore(path: &str, patterns: &[String]) -> bool {
 
 /// Stream SSE build logs from the engine.
 async fn stream_build_logs(client: &ApiClient, deployment_id: &str) -> Result<()> {
-    let url = format!(
-        "{}/v1/deployments/{deployment_id}/logs/stream",
-        client.base_url()
-    );
-
-    let resp = reqwest::Client::new()
-        .get(&url)
-        .bearer_auth(client.token())
-        .header("Accept", "text/event-stream")
-        .send()
+    let resp = client
+        .get_stream(
+            &format!("/v1/deployments/{deployment_id}/logs/stream"),
+            "text/event-stream",
+        )
         .await;
 
     let resp = match resp {

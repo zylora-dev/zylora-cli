@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 (2026-12-19)
+
+- New `zy functions region NAME [--set auto|us|eu|asia] [--mode prefer|only]`: show or choose where a function runs. Needs a paid plan or purchased credit. `prefer` uses the region first and then anywhere; `only` never leaves it.
+- New `pytorch` template with a version picker (`--set torch_version=2.7.1`).
+- Template parameters can list preset choices (the `vllm` template now offers Qwen, DeepSeek R1 distill, Phi and SmolLM models). Any other value still works with `--set`.
+
 ## 0.5.0 (2026-12-19)
 
 - New `zy registry add | rotate | list | remove`: saved logins for private container registries. The token is read from a hidden prompt or stdin, never from an argument, and is never shown again.

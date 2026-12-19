@@ -1,6 +1,6 @@
 [package]
 name = "zy-cli"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
 license = "MIT"
 description = "zy, the Zylora CLI: deploy Python functions and containers to serverless GPUs from your terminal"

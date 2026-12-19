@@ -1,0 +1,44 @@
+[template]
+id = "pytorch"
+version = "1.0.0"
+title = "PyTorch on a GPU"
+summary = "A plain PyTorch project with a version picker. Reports the GPU and times a matrix multiply; replace main.py with your own code."
+category = "research"
+mode = "function"
+gpu_tested = false
+example = '{"size": 4096, "repeats": 10}'
+
+[requirements]
+gpu = ["l4", "t4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
+
+[[params]]
+name = "torch_version"
+description = "PyTorch release (each wheel bundles its own CUDA runtime)"
+default = "2.6.0"
+
+[[params.options]]
+value = "2.6.0"
+label = "PyTorch 2.6.0 (CUDA 12.4)"
+note = "Works on every GPU we offer"
+
+[[params.options]]
+value = "2.7.1"
+label = "PyTorch 2.7.1 (CUDA 12.6)"
+note = "Newer features, same GPU support"
+
+[[params.options]]
+value = "2.5.1"
+label = "PyTorch 2.5.1 (CUDA 12.4)"
+note = "For code written against 2.5"
+
+[[files]]
+path = "zylora.toml"
+
+[[files]]
+path = "main.py"
+
+[[files]]
+path = "requirements.txt"
+
+[[files]]
+path = "README.md"

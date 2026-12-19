@@ -32,6 +32,7 @@ zy invoke my-first-function --input '{"name": "world"}'
 | `zy billing` | Credits and usage |
 | `zy reservations` | Reserved GPUs |
 | `zy secrets` | Secrets your functions read |
+| `zy registry` | Saved logins for private container registries (`add`, `rotate`, `list`, `remove`). Set `registry_credential = "name"` next to `image` in `zylora.toml` for a private image. The token is read from a hidden prompt or stdin, never from an argument. |
 | `zy doctor` | Check your login, project file and plan limits |
 
 `zy <command> --help` lists every option.

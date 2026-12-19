@@ -1,11 +1,15 @@
 [package]
 name = "zy-cli"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 license = "MIT"
-description = "Zylora GPU platform CLI"
+description = "zy, the Zylora CLI: deploy Python functions and containers to serverless GPUs from your terminal"
 repository = "https://github.com/zylora-dev/zylora-cli"
 readme = "README.md"
+homepage = "https://www.zylora.dev"
+documentation = "https://docs.zylora.dev"
+keywords = ["gpu", "serverless", "cli", "inference", "machine-learning"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "zy"

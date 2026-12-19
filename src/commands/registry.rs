@@ -105,7 +105,7 @@ pub async fn run(cmd: RegistryCommand, format: OutputFormat, yes: bool) -> Resul
         }
 
         RegistryCommand::List => {
-            let rows: Vec<CredentialRow> = client.get("/v1/registry-credentials").await?;
+            let rows: Vec<CredentialRow> = client.get_list("/v1/registry-credentials").await?;
             crate::output::print_list(&rows, format)?;
         }
 
@@ -129,7 +129,7 @@ pub async fn run(cmd: RegistryCommand, format: OutputFormat, yes: bool) -> Resul
 }
 
 async fn find_id(client: &ApiClient, name: &str) -> Result<String> {
-    let rows: Vec<CredentialRow> = client.get("/v1/registry-credentials").await?;
+    let rows: Vec<CredentialRow> = client.get_list("/v1/registry-credentials").await?;
     rows.into_iter()
         .find(|r| r.name == name)
         .map(|r| r.id)

@@ -1,11 +1,16 @@
+pub mod agent;
+pub mod api;
 pub mod auth;
 pub mod billing;
 pub mod deploy;
 pub mod deployments;
 pub mod doctor;
 pub mod functions;
+pub mod gpus;
 pub mod init;
+pub mod instances;
 pub mod invoke;
+pub mod jobs;
 pub mod metrics;
 pub mod models;
 pub mod registry;
@@ -18,6 +23,15 @@ use clap::{Parser, Subcommand};
 
 use crate::output::OutputFormat;
 
+fn help_styles() -> clap::builder::Styles {
+    use clap::builder::styling::{AnsiColor, Effects, Styles};
+    Styles::styled()
+        .header(AnsiColor::Cyan.on_default() | Effects::BOLD)
+        .usage(AnsiColor::Cyan.on_default() | Effects::BOLD)
+        .literal(AnsiColor::Green.on_default() | Effects::BOLD)
+        .placeholder(AnsiColor::Yellow.on_default())
+}
+
 /// Zylora GPU platform CLI.
 ///
 /// Deploy serverless GPU functions, push models, manage your account.
@@ -26,9 +40,11 @@ use crate::output::OutputFormat;
 #[command(
     name = "zy",
     version,
-    about = "Zylora GPU platform CLI",
+    about = "zy, the Zylora CLI: run Python and containers on serverless GPUs",
     long_about = None,
-    propagate_version = true
+    propagate_version = true,
+    styles = help_styles(),
+    after_help = "Get started: zy login, then zy init --template hello, then zy deploy.\nDocs: https://docs.zylora.dev   For AI agents: zy agent"
 )]
 pub struct Cli {
     /// Disable colored output (or set NO_COLOR=1).
@@ -108,16 +124,34 @@ pub enum Command {
     /// Show function metrics.
     Metrics(metrics::MetricsArgs),
 
-    /// Manage organizations.
-    #[command(subcommand)]
-    Org(auth::OrgCommand),
-
     /// Serve Zylora to an AI agent over the Model Context Protocol (stdin and stdout).
     Mcp {
         /// Offer only tools that read: no calling, deploying or writing files.
         #[arg(long)]
         read_only: bool,
     },
+
+    /// List GPU types with prices and availability.
+    Gpus,
+
+    /// Show the GPUs your functions are running on right now.
+    Instances,
+
+    /// Check async runs started with `zy invoke --async`.
+    #[command(subcommand)]
+    Jobs(jobs::JobsCommand),
+
+    /// Print a guide for AI coding agents: auth, JSON output, exit codes, common flows.
+    Agent,
+
+    /// Print a shell completion script (bash, zsh, fish, powershell, elvish).
+    Completions {
+        /// Your shell.
+        shell: clap_complete::Shell,
+    },
+
+    /// Make one authenticated API request and print the JSON (for scripts and agents).
+    Api(api::ApiArgs),
 
     /// Print current auth token (for CI/CD piping).
     #[command(name = "auth")]
@@ -147,7 +181,23 @@ impl Cli {
             Command::Registry(cmd) => registry::run(cmd, format, yes).await,
             Command::Secrets(cmd) => secrets::run(cmd, format, yes).await,
             Command::Metrics(args) => metrics::run(args, format).await,
-            Command::Org(cmd) => auth::org(cmd, format).await,
+            Command::Gpus => gpus::run(format).await,
+            Command::Instances => instances::run(format).await,
+            Command::Jobs(cmd) => jobs::run(cmd, format).await,
+            Command::Agent => {
+                agent::run();
+                Ok(())
+            }
+            Command::Completions { shell } => {
+                use clap::CommandFactory;
+                // Build it in memory first: writing straight to a closed pipe would panic.
+                let mut script = Vec::new();
+                clap_complete::generate(shell, &mut Cli::command(), "zy", &mut script);
+                use std::io::Write;
+                let _ = std::io::stdout().write_all(&script);
+                Ok(())
+            }
+            Command::Api(args) => api::run(args, format).await,
             Command::Auth(args) => auth::token(args),
             Command::Mcp { read_only } => crate::mcp::serve(read_only).await,
         }

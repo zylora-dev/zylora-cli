@@ -103,9 +103,13 @@ struct UsageBucketResponse {
 
 #[derive(Debug, Serialize, Deserialize, tabled::Tabled)]
 struct UsageBucket {
+    #[tabled(rename = "Day")]
     date: String,
+    #[tabled(rename = "Cost")]
     cost: String,
+    #[tabled(rename = "Runs")]
     invocations: i64,
+    #[tabled(rename = "GPU seconds")]
     gpu_seconds: String,
 }
 
@@ -189,7 +193,12 @@ pub async fn run(cmd: BillingCommand, format: OutputFormat) -> Result<()> {
                         .buckets
                         .iter()
                         .map(|bucket| UsageBucket {
-                            date: bucket.date.clone(),
+                            date: bucket
+                                .date
+                                .split('T')
+                                .next()
+                                .unwrap_or(&bucket.date)
+                                .to_string(),
                             cost: style::format_credits(bucket.cost_cents),
                             invocations: bucket.invocations,
                             gpu_seconds: format!("{:.2}", bucket.gpu_seconds.unwrap_or(0.0)),

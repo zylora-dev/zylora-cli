@@ -29,6 +29,10 @@ const SOURCES: &[Source] = &[
     template!("vllm", ["zylora.toml", "README.md"]),
     template!("embeddings", ["zylora.toml", "README.md"]),
     template!(
+        "pytorch",
+        ["zylora.toml", "main.py", "requirements.txt", "README.md"]
+    ),
+    template!(
         "whisper",
         ["zylora.toml", "main.py", "requirements.txt", "README.md"]
     ),
@@ -83,6 +87,23 @@ pub struct Param {
     #[serde(rename = "type", default = "string_type")]
     pub kind: String,
     pub default: String,
+    /// Curated choices the dashboard offers in a list. Any other value is still accepted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ParamOption>,
+}
+
+/// One curated choice for a template parameter.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParamOption {
+    pub value: String,
+    pub label: String,
+    /// One line on size, fit or caveats.
+    #[serde(default)]
+    pub note: String,
+    /// Smallest GPU memory that runs it, in GB.
+    #[serde(default)]
+    pub min_vram_gb: u32,
 }
 
 fn string_type() -> String {

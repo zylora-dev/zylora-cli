@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-19)
 
 - New `zy registry add | rotate | list | remove`: saved logins for private container registries. The token is read from a hidden prompt or stdin, never from an argument, and is never shown again.
 - `registry_credential = "name"` in `zylora.toml` (container mode) deploys an image from a private registry. The platform copies it into its own registry first, so the login never reaches a GPU machine.

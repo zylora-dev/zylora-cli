@@ -123,6 +123,13 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
         }
         if is_container {
             form = form.text("image", fn_config.image.clone().unwrap_or_default());
+            if let Some(name) = fn_config
+                .registry_credential
+                .as_deref()
+                .filter(|n| !n.is_empty())
+            {
+                form = form.text("registry_credential", name.to_string());
+            }
         } else {
             form = form.text(
                 "dockerfile",

@@ -8,6 +8,7 @@ pub mod init;
 pub mod invoke;
 pub mod metrics;
 pub mod models;
+pub mod registry;
 pub mod reservations;
 pub mod secrets;
 pub mod templates;
@@ -96,6 +97,10 @@ pub enum Command {
     #[command(subcommand)]
     Reservations(reservations::ReservationsCommand),
 
+    /// Saved logins for private container registries.
+    #[command(subcommand)]
+    Registry(registry::RegistryCommand),
+
     /// Secret management.
     #[command(subcommand)]
     Secrets(secrets::SecretsCommand),
@@ -139,6 +144,7 @@ impl Cli {
             Command::Deployments(cmd) => deployments::run(cmd, format).await,
             Command::Billing(cmd) => billing::run(cmd, format).await,
             Command::Reservations(cmd) => reservations::run(cmd, format, yes).await,
+            Command::Registry(cmd) => registry::run(cmd, format, yes).await,
             Command::Secrets(cmd) => secrets::run(cmd, format, yes).await,
             Command::Metrics(args) => metrics::run(args, format).await,
             Command::Org(cmd) => auth::org(cmd, format).await,

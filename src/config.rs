@@ -99,6 +99,9 @@ pub struct FunctionConfig {
     /// Container mode: image to run as-is (e.g. `ghcr.io/ggml-org/llama.cpp:server-cuda`).
     #[serde(default)]
     pub image: Option<String>,
+    /// Container mode: name of a saved registry login (`zy registry add`) for a private image.
+    #[serde(default)]
+    pub registry_credential: Option<String>,
     /// Container mode: port the image listens on (default 8080).
     #[serde(default)]
     pub port: Option<u16>,

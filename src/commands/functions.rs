@@ -17,11 +17,46 @@ pub enum FunctionsCommand {
         name: String,
     },
 
+    /// Show or choose where a function runs (paid plans or purchased credit).
+    Region {
+        /// Function name or ID.
+        name: String,
+
+        /// auto, us, eu or asia. Leave out to show the current setting.
+        #[arg(long, value_parser = ["auto", "us", "eu", "asia"])]
+        set: Option<String>,
+
+        /// prefer: use the region first, then anywhere. only: never leave it.
+        #[arg(long, value_parser = ["prefer", "only"], requires = "set")]
+        mode: Option<String>,
+    },
+
     /// Delete a function (soft delete).
     Delete {
         /// Function name or ID.
         name: String,
     },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegionSetting {
+    pub region: String,
+    pub region_mode: String,
+    pub can_choose: bool,
+}
+
+impl std::fmt::Display for RegionSetting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "Region:     {}", self.region)?;
+        writeln!(f, "Mode:       {}", self.region_mode)?;
+        if !self.can_choose {
+            writeln!(
+                f,
+                "Choosing a region needs a paid plan or purchased credit."
+            )?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, tabled::Tabled)]
@@ -93,6 +128,21 @@ pub async fn run(cmd: FunctionsCommand, format: OutputFormat, yes: bool) -> Resu
         FunctionsCommand::Info { name } => {
             let detail: FunctionDetail = client.get(&format!("/v1/functions/{name}")).await?;
             crate::output::print_item(&detail, format)?;
+        }
+
+        FunctionsCommand::Region { name, set, mode } => {
+            let path = format!("/v1/functions/{name}/region");
+            let setting: RegionSetting = match set {
+                None => client.get(&path).await?,
+                Some(region) => {
+                    let mut body = serde_json::json!({ "region": region });
+                    if let Some(mode) = mode {
+                        body["region_mode"] = serde_json::Value::String(mode);
+                    }
+                    client.put(&path, &body).await?
+                }
+            };
+            crate::output::print_item(&setting, format)?;
         }
 
         FunctionsCommand::Delete { name } => {

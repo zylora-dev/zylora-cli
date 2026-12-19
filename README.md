@@ -27,7 +27,7 @@ zy invoke my-first-function --input '{"name": "world"}'
 | `zy init` | Create a project, optionally from a template |
 | `zy deploy` | Deploy the current project |
 | `zy invoke` / `zy logs` | Run a function and read its logs |
-| `zy functions`, `zy deployments` | Manage functions, roll back |
+| `zy functions`, `zy deployments` | Manage functions, choose a region, roll back |
 | `zy models` | Upload models, split traffic between versions |
 | `zy billing` | Credits and usage |
 | `zy reservations` | Reserved GPUs |

@@ -158,8 +158,8 @@ max_instances = 10
     );
     println!();
     println!("Created:");
-    println!("  zylora.toml     — project configuration");
-    println!("  .zyloraignore   — files to exclude from deploy");
+    println!("  zylora.toml     - project configuration");
+    println!("  .zyloraignore   - files to exclude from deploy");
     println!();
     println!("Next steps:");
     println!("  1. Edit your function code");
@@ -273,7 +273,7 @@ fn clamp_runtime(version: &str) -> String {
             return rt.to_string();
         }
     }
-    // Unknown / future version — clamp to latest supported
+    // Unknown / future version - clamp to latest supported
     "python313".to_string()
 }
 

@@ -1,4 +1,4 @@
-//! `zy doctor` — checks the setup before a deploy fails for a reason that is easy to fix.
+//! `zy doctor` - checks the setup before a deploy fails for a reason that is easy to fix.
 
 use anyhow::{Result, bail};
 

@@ -40,7 +40,7 @@ pub async fn login() -> Result<()> {
     let spinner = style::spinner();
     spinner.set_message("Waiting for authentication...");
 
-    // Accept one connection — the callback from the browser (5-minute timeout)
+    // Accept one connection - the callback from the browser (5-minute timeout)
     let (stream, _) = tokio::time::timeout(std::time::Duration::from_secs(300), listener.accept())
         .await
         .context("Authentication timed out after 5 minutes")?
@@ -66,7 +66,7 @@ pub async fn login() -> Result<()> {
         <html><body><h2>Authenticated!</h2><p>You can close this tab and return to the terminal.</p></body></html>";
     stream.writable().await?;
     let mut stream = stream;
-    stream.write_all(response).await.ok(); // best-effort — do not fail login if write fails
+    stream.write_all(response).await.ok(); // best-effort - do not fail login if write fails
 
     // Validate the token by calling whoami
     let client = ApiClient::new(token.clone())?;

@@ -22,7 +22,7 @@ pub struct InvokeArgs {
     #[arg(long)]
     pub stream: bool,
 
-    /// Async invocation — returns job ID immediately.
+    /// Async invocation - returns job ID immediately.
     #[arg(long = "async", alias = "is-async")]
     pub is_async: bool,
 }
@@ -109,7 +109,7 @@ pub async fn run(args: InvokeArgs, format: OutputFormat) -> Result<()> {
                         "Duration: {ms}ms | Cost: {}{}",
                         resp.cost_cents
                             .map(style::format_credits)
-                            .unwrap_or_else(|| "—".into()),
+                            .unwrap_or_else(|| "-".into()),
                         cold,
                     ))
                 );
@@ -123,7 +123,7 @@ pub async fn run(args: InvokeArgs, format: OutputFormat) -> Result<()> {
     Ok(())
 }
 
-/// Async invocation — fire and forget, return job ID.
+/// Async invocation - fire and forget, return job ID.
 async fn invoke_async(
     client: &ApiClient,
     function: &str,
@@ -242,7 +242,7 @@ fn resolve_input(input: Option<String>) -> Result<serde_json::Value> {
         }
     }
 
-    // No input provided — send empty object
+    // No input provided - send empty object
     Ok(serde_json::json!({}))
 }
 

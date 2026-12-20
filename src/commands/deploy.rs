@@ -418,10 +418,10 @@ async fn stream_build_logs(client: &ApiClient, deployment_id: &str) -> Result<()
     let resp = match resp {
         Ok(r) if r.status().is_success() => r,
         _ => {
-            // SSE not available — fall back to polling
+            // SSE not available - fall back to polling
             eprintln!(
                 "{}",
-                style::dim("  (build log streaming not available — waiting for completion)")
+                style::dim("  (build log streaming not available - waiting for completion)")
             );
             return Ok(());
         }

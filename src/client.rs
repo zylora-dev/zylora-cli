@@ -73,7 +73,7 @@ impl ApiClient {
     fn default_headers(token: &str) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
         let auth_value = if token.starts_with("zy_") {
-            // API key — use X-API-Key style, but server also accepts Bearer
+            // API key - use X-API-Key style, but server also accepts Bearer
             format!("Bearer {token}")
         } else {
             format!("Bearer {token}")

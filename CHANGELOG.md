@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 (2026-12-31)
+
+- Fixed: `zy models list` and `zy models versions` with `--output json` or `yaml` print the API's objects (sizes in bytes), not the table's text.
+- Fixed: `zy billing budget` exits 2 (wrong usage), not 1.
+
 ## 0.8.0 (2026-12-31)
 
 Fixes from a full test of the CLI against the live service.

@@ -377,9 +377,12 @@ async fn put(
 }
 
 async fn list(client: &ApiClient, format: OutputFormat) -> Result<()> {
-    let page: Page<Model> = client.get("/v1/models?per_page=200").await?;
-    let rows: Vec<ModelRow> = page
-        .data
+    let page: Page<Value> = client.get("/v1/models?per_page=200").await?;
+    // Scripts get the API's own objects; the table gets readable sizes.
+    if format != OutputFormat::Table {
+        return crate::output::print_json(&Value::Array(page.data), format);
+    }
+    let rows: Vec<ModelRow> = parsed::<Model>(page.data)?
         .into_iter()
         .map(|model| {
             let usage = model.usage;
@@ -402,11 +405,13 @@ async fn list(client: &ApiClient, format: OutputFormat) -> Result<()> {
 
 async fn versions(client: &ApiClient, name: &str, format: OutputFormat) -> Result<()> {
     let model = existing(client, name).await?;
-    let page: Page<Version> = client
+    let page: Page<Value> = client
         .get(&format!("/v1/models/{}/versions", model.id))
         .await?;
-    let rows: Vec<VersionRow> = page
-        .data
+    if format != OutputFormat::Table {
+        return crate::output::print_json(&Value::Array(page.data), format);
+    }
+    let rows: Vec<VersionRow> = parsed::<Version>(page.data)?
         .into_iter()
         .map(|v| VersionRow {
             version: format!("v{}", v.version),
@@ -417,6 +422,13 @@ async fn versions(client: &ApiClient, name: &str, format: OutputFormat) -> Resul
         })
         .collect();
     crate::output::print_list(&rows, format)
+}
+
+fn parsed<T: serde::de::DeserializeOwned>(items: Vec<Value>) -> Result<Vec<T>> {
+    items
+        .into_iter()
+        .map(|item| serde_json::from_value(item).context("Failed to parse response"))
+        .collect()
 }
 
 async fn promote(

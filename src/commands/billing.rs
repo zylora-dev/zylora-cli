@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use chrono::{Datelike, TimeZone, Utc};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
@@ -223,10 +223,11 @@ pub async fn run(cmd: BillingCommand, format: OutputFormat) -> Result<()> {
 
         BillingCommand::Budget { amount } => {
             let cents = (amount * 100.0).round() as i64;
-            bail!(
+            return Err(crate::error::CliError::Usage(format!(
                 "For safety an API key cannot change the spend cap. Set {} in the dashboard: https://app.zylora.dev/billing",
                 style::format_credits(cents)
-            );
+            ))
+            .into());
         }
     }
 

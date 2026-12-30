@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use tabled::Tabled;
@@ -155,7 +155,10 @@ fn dollars(cents: i64) -> String {
 /// Ids go into the URL path, so accept only what an id can contain.
 fn check_id(id: &str) -> Result<()> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        bail!("'{id}' is not a reservation id (see `zy reservations list`)");
+        return Err(crate::error::CliError::Usage(format!(
+            "'{id}' is not a reservation id (see `zy reservations list`)"
+        ))
+        .into());
     }
     Ok(())
 }
@@ -167,7 +170,10 @@ fn check_function(name: &str) -> Result<()> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        bail!("'{name}' is not a function name or id (see `zy functions list`)");
+        return Err(crate::error::CliError::Usage(format!(
+            "'{name}' is not a function name or id (see `zy functions list`)"
+        ))
+        .into());
     }
     Ok(())
 }
@@ -238,7 +244,10 @@ pub async fn run(cmd: ReservationsCommand, format: OutputFormat, yes: bool) -> R
         } => {
             check_id(&id)?;
             if count.is_none() && auto_renew.is_none() {
-                bail!("nothing to change: pass --count or --auto-renew");
+                return Err(crate::error::CliError::Usage(
+                    "nothing to change: pass --count or --auto-renew".into(),
+                )
+                .into());
             }
             if count.is_some()
                 && !confirm(yes, "Changing the GPU count changes what you pay. Go on?")?

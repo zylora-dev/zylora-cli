@@ -140,7 +140,12 @@ pub fn find(id: &str) -> Result<Template> {
     let index = templates
         .iter()
         .position(|t| t.meta.id == id)
-        .with_context(|| format!("Unknown template '{id}' (available: {})", ids.join(", ")))?;
+        .ok_or_else(|| {
+            crate::error::CliError::NotFound(format!(
+                "Unknown template '{id}' (available: {})",
+                ids.join(", ")
+            ))
+        })?;
     Ok(templates.swap_remove(index))
 }
 

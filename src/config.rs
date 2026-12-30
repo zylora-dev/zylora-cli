@@ -67,7 +67,7 @@ pub struct ProjectConfig {
 
     /// Named function configurations.
     #[serde(default)]
-    pub functions: std::collections::HashMap<String, FunctionConfig>,
+    pub functions: std::collections::BTreeMap<String, FunctionConfig>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -139,8 +139,9 @@ pub struct FunctionConfig {
     pub concurrency: Option<u32>,
     #[serde(default)]
     pub env: std::collections::HashMap<String, String>,
+    /// Secrets the deployment reads. Left out: all of them (none in container mode).
     #[serde(default)]
-    pub secrets: Vec<String>,
+    pub secrets: Option<Vec<String>>,
     #[serde(default)]
     pub requirements_file: Option<String>,
     /// A request this function accepts, shown in the dashboard next to the invoke snippets.
@@ -212,9 +213,8 @@ pub fn load_project_config() -> Result<ProjectConfig> {
     let path = find_project_file()?;
     let contents = std::fs::read_to_string(&path)
         .with_context(|| format!("Failed to read {}", path.display()))?;
-    let config: ProjectConfig = toml::from_str(&contents)
-        .with_context(|| format!("Invalid zylora.toml at {}", path.display()))?;
-    Ok(config)
+    crate::project::parse(&contents)
+        .with_context(|| format!("Invalid zylora.toml at {}", path.display()))
 }
 
 /// Walk up directories to find `zylora.toml`.
@@ -285,6 +285,9 @@ timeout_seconds = 600
         let cfg: ProjectConfig = toml::from_str(toml_str).unwrap();
         assert_eq!(cfg.project.org, Some("acme".to_string()));
         assert_eq!(cfg.functions.len(), 2);
-        assert_eq!(cfg.functions["embed"].secrets, vec!["HF_TOKEN"]);
+        assert_eq!(
+            cfg.functions["embed"].secrets,
+            Some(vec!["HF_TOKEN".to_string()])
+        );
     }
 }

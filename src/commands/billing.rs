@@ -144,7 +144,12 @@ fn resolve_period(period: &str) -> Result<(String, String)> {
                 (now.year(), now.month() - 1)
             }
         }
-        other => bail!("Unsupported period '{other}'. Use 'current_month' or 'last_month'."),
+        other => {
+            return Err(crate::error::CliError::Usage(format!(
+                "Unsupported period '{other}'. Use 'current_month' or 'last_month'."
+            ))
+            .into());
+        }
     };
 
     let from = Utc

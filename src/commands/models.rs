@@ -16,6 +16,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::client::ApiClient;
 use crate::config;
+use crate::error::CliError;
 use crate::output::OutputFormat;
 use crate::style;
 
@@ -187,9 +188,12 @@ async fn find(client: &ApiClient, name: &str) -> Result<Option<Model>> {
 }
 
 async fn existing(client: &ApiClient, name: &str) -> Result<Model> {
-    find(client, name)
-        .await?
-        .with_context(|| format!("You have no model named \"{name}\" (see `zy models list`)"))
+    find(client, name).await?.ok_or_else(|| {
+        CliError::NotFound(format!(
+            "You have no model named \"{name}\" (see `zy models list`)"
+        ))
+        .into()
+    })
 }
 
 /// Signed links carry their own permission: the API token must not go with them. A large file may
@@ -461,8 +465,11 @@ async fn download(
         ))
         .await?;
 
-    let http = storage_client()
-        .read_timeout(Duration::from_secs(600))
+    let downloads = || storage_client().read_timeout(Duration::from_secs(600));
+    let http = downloads().build()?;
+    // For a network whose IPv6 route fails, like the API client.
+    let http_v4 = downloads()
+        .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
         .build()?;
     let bar = style::progress_bar(info.files.iter().map(|f| f.size_bytes).sum());
     for file in &info.files {
@@ -471,29 +478,11 @@ async fn download(
             std::fs::create_dir_all(parent)?;
         }
         bar.set_message(file.path.clone());
-        let response = http
-            .get(&file.url)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|e| {
-                anyhow::anyhow!("Download of {} failed: {}", file.path, e.without_url())
-            })?;
-        let mut body = response.bytes_stream();
         let partial = destination.with_extension("part");
-        let mut out = tokio::fs::File::create(&partial).await?;
-        let mut hasher = Sha256::new();
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|e| {
-                anyhow::anyhow!("Download of {} failed: {}", file.path, e.without_url())
-            })?;
-            hasher.update(&chunk);
-            out.write_all(&chunk).await?;
-            bar.inc(chunk.len() as u64);
-        }
-        out.flush().await?;
-        drop(out);
-        if hex(&hasher.finalize()) != file.sha256 {
+        let digest = fetch(&[&http, &http_v4], &file.url, &partial, &bar)
+            .await
+            .with_context(|| format!("Download of {} failed", file.path))?;
+        if digest != file.sha256 {
             std::fs::remove_file(&partial)?;
             bail!("{} does not match its checksum", file.path);
         }
@@ -509,6 +498,54 @@ async fn download(
         ),
         json!({ "model": name, "version": version, "directory": out_dir, "files": info.files.len() }),
     )
+}
+
+/// Download `url` into `target`, three tries, the later ones over the other client.
+/// Returns the file's checksum.
+async fn fetch(
+    clients: &[&reqwest::Client],
+    url: &str,
+    target: &Path,
+    bar: &indicatif::ProgressBar,
+) -> Result<String> {
+    let before = bar.position();
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        bar.set_position(before);
+        let http = clients[usize::from(attempt > 1).min(clients.len() - 1)];
+        match fetch_once(http, url, target, bar).await {
+            Ok(digest) => return Ok(digest),
+            Err(error) if attempt >= 3 => return Err(error),
+            Err(_) => tokio::time::sleep(Duration::from_secs(attempt * 2)).await,
+        }
+    }
+}
+
+async fn fetch_once(
+    http: &reqwest::Client,
+    url: &str,
+    target: &Path,
+    bar: &indicatif::ProgressBar,
+) -> Result<String> {
+    // The URL is a credential: errors are reported without it, but with their cause.
+    let response = http
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(reqwest::Error::without_url)?;
+    let mut body = response.bytes_stream();
+    let mut out = tokio::fs::File::create(target).await?;
+    let mut hasher = Sha256::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(reqwest::Error::without_url)?;
+        hasher.update(&chunk);
+        out.write_all(&chunk).await?;
+        bar.inc(chunk.len() as u64);
+    }
+    out.flush().await?;
+    Ok(hex(&hasher.finalize()))
 }
 
 async fn delete(client: &ApiClient, name: &str, yes: bool, format: OutputFormat) -> Result<()> {
@@ -643,7 +680,10 @@ fn parse_target(target: &str) -> Result<(&str, u32)> {
         let number = version.strip_prefix('v').unwrap_or(version);
         Some((name, number.parse().ok()?))
     });
-    parsed.context("Invalid target format. Expected name:version (e.g., my-model:v3)")
+    parsed.ok_or_else(|| {
+        CliError::Usage("Invalid target format. Expected name:version (e.g., my-model:v3)".into())
+            .into()
+    })
 }
 
 #[cfg(test)]
@@ -656,6 +696,30 @@ mod tests {
         assert_eq!(parse_target("my-model:3").unwrap(), ("my-model", 3));
         assert!(parse_target("no-version").is_err());
         assert!(parse_target("m:latest").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_download_is_tried_again() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            // The first connection is dropped, the second is answered.
+            drop(listener.accept().await.unwrap());
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi")
+                .await;
+        });
+        let target = std::env::temp_dir().join(format!("zy-fetch-{}", std::process::id()));
+        let http = reqwest::Client::new();
+        let digest = fetch(&[&http], &url, &target, &indicatif::ProgressBar::hidden())
+            .await
+            .unwrap();
+        assert_eq!(digest, hex(&Sha256::digest(b"hi")));
+        std::fs::remove_file(target).unwrap();
     }
 
     #[test]

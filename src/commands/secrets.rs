@@ -76,7 +76,7 @@ pub async fn run(cmd: SecretsCommand, format: OutputFormat, yes: bool) -> Result
             // The API deletes by ID, so find the account-wide secret with this name first.
             let secrets: Vec<SecretRow> = client.get_list("/v1/secrets").await?;
             let secret = secrets.iter().find(|s| s.name == name).ok_or_else(|| {
-                crate::error::CliError::Usage(format!(
+                crate::error::CliError::NotFound(format!(
                     "No secret named '{name}'. Run `zy secrets list`."
                 ))
             })?;
@@ -110,7 +110,7 @@ fn resolve_secret_value(value: Option<String>) -> Result<String> {
 
     if !crate::contract::interactive() {
         return Err(crate::error::CliError::Usage(
-            "No secret value: pass --value or pipe it on stdin".into(),
+            "No secret value: give it after the name or pipe it on stdin".into(),
         )
         .into());
     }

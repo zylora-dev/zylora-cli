@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.8.0 (2026-12-31)
+
+Fixes from a full test of the CLI against the live service.
+
+Changed, check your scripts:
+
+- `zy deploy` with more than one function in `zylora.toml` now needs `--function`; it used to pick one at random.
+- `zy jobs get` of a failed run exits 8. `zy api` exits with the same codes as other commands.
+- Wrong usage exits 2 and a missing model, secret, registry login or template exits 4.
+
+Fixed:
+
+- `zylora.toml` settings were dropped by `zy deploy`: `max_instances`, `concurrency`, `secrets`, `requirements_file` and `[defaults]` are now applied. `gpu_count` above 1 is refused, and a Python version other than 3.12 is warned about.
+- `.zyloraignore` matched prefixes, so `build/` also left out `builder.py`. It now follows `.gitignore` rules, and `--include-env-files` sends `.env` files even when the ignore file lists them.
+- Deploying from a subfolder uploads the whole project, not only that folder.
+- `zy init` wrote a `zylora.toml` that did not parse for names with accents, quotes or other scripts.
+- `zy doctor` reports an unverified account, unsupported settings and missing secrets, and says why `zylora.toml` does not parse.
+- `zy models download` retries, over IPv4 if need be.
+- With `--output json`, mistakes in the command line are reported as JSON.
+- `zy logs --since` and `--level` refuse values they do not understand.
+- Names with `/` or `..` are refused instead of being put into the URL.
+- A connection that cannot be opened gives up after 20 seconds.
+
+New:
+
+- `zy logs FUNCTION --run ID`: one run's output, error and printed lines. `zy logs` shows full run ids.
+
 ## 0.7.1 (2026-12-30)
 
 - Fixed: the Linux x86_64 binary needed glibc 2.39, so it did not start on Ubuntu 22.04, Debian 12 and many Docker and CI images.

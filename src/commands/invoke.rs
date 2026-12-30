@@ -3,7 +3,7 @@ use clap::Args;
 use futures_util::StreamExt;
 use serde::Deserialize;
 
-use crate::client::ApiClient;
+use crate::client::{ApiClient, segment};
 use crate::config;
 use crate::error::{ApiErrorDetail, CliError};
 use crate::output::OutputFormat;
@@ -37,8 +37,12 @@ pub struct LogsArgs {
     pub since: String,
 
     /// Only show failed runs (`--level error`).
-    #[arg(long)]
+    #[arg(long, value_parser = ["error"], ignore_case = true)]
     pub level: Option<String>,
+
+    /// Show one run: its output, error and what it printed.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["follow", "build"])]
+    pub run: Option<String>,
 
     /// Keep watching for new runs.
     #[arg(long, short = 'f')]
@@ -72,6 +76,8 @@ struct AsyncInvokeResponse {
 pub async fn run(args: InvokeArgs, format: OutputFormat) -> Result<()> {
     let token = config::require_token()?;
     let client = ApiClient::new(token)?;
+
+    segment(&args.function, "function name")?;
 
     // Read input from --input flag or stdin
     let input = resolve_input(args.input)?;
@@ -253,16 +259,28 @@ fn atty_is_not_terminal() -> bool {
 
 // ── zy logs ──────────────────────────────────────────────────────────────────
 
-/// Parse `30m`, `1h` or `2d` into a duration; anything else shows everything.
-fn parse_since(value: &str) -> Option<chrono::Duration> {
-    let (digits, unit) = value.split_at(value.len().checked_sub(1)?);
-    let n: i64 = digits.parse().ok()?;
-    match unit {
-        "m" => Some(chrono::Duration::minutes(n)),
-        "h" => Some(chrono::Duration::hours(n)),
-        "d" => Some(chrono::Duration::days(n)),
-        _ => None,
-    }
+/// Parse `30m`, `1h` or `2d` into a duration.
+fn parse_since(value: &str) -> Result<chrono::Duration> {
+    let parsed = value
+        .len()
+        .checked_sub(1)
+        .and_then(|at| value.split_at_checked(at))
+        .and_then(|(digits, unit)| {
+            let n: u32 = digits.parse().ok()?;
+            let n = i64::from(n);
+            match unit {
+                "m" => Some(chrono::Duration::minutes(n)),
+                "h" => Some(chrono::Duration::hours(n)),
+                "d" => Some(chrono::Duration::days(n)),
+                _ => None,
+            }
+        });
+    parsed.ok_or_else(|| {
+        CliError::Usage(format!(
+            "'{value}' is not a duration: use minutes, hours or days, such as 30m, 1h or 2d"
+        ))
+        .into()
+    })
 }
 
 fn print_run(run: &serde_json::Value) {
@@ -274,12 +292,7 @@ fn print_run(run: &serde_json::Value) {
         _ => console::style(status).yellow().to_string(),
     };
     let ms = run.get("duration_ms").and_then(serde_json::Value::as_u64);
-    let mut line = format!(
-        "{} {} {}",
-        text("created_at"),
-        text("id").get(..8).unwrap_or(""),
-        styled
-    );
+    let mut line = format!("{} {} {}", text("created_at"), text("id"), styled);
     if let Some(ms) = ms {
         line.push_str(&format!(" {ms}ms"));
     }
@@ -296,8 +309,13 @@ fn print_run(run: &serde_json::Value) {
 pub async fn logs(args: LogsArgs, format: OutputFormat) -> Result<()> {
     let token = config::require_token()?;
     let client = ApiClient::new(token)?;
+    segment(&args.function, "function name")?;
+    if let Some(run) = args.run.as_deref() {
+        let run = segment(run, "run id")?;
+        return crate::commands::runs::show(&client, &args.function, run, format).await;
+    }
     let path = format!("/v1/functions/{}/logs", args.function);
-    let cutoff = parse_since(&args.since).map(|d| chrono::Utc::now() - d);
+    let cutoff = chrono::Utc::now() - parse_since(&args.since)?;
 
     if args.build {
         return print_build_log(&client, &args.function, format).await;
@@ -326,17 +344,15 @@ pub async fn logs(args: LogsArgs, format: OutputFormat) -> Result<()> {
                 .get("created_at")
                 .and_then(|v| v.as_str())
                 .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
-            if let (Some(cutoff), Some(created)) = (cutoff, created) {
-                if created < cutoff {
-                    continue;
-                }
+            if created.is_some_and(|created| created < cutoff) {
+                continue;
             }
-            if let Some(level) = args.level.as_deref() {
+            if args.level.is_some() {
                 let failed = matches!(
                     run.get("status").and_then(|v| v.as_str()),
                     Some("failed" | "timeout")
                 );
-                if level.eq_ignore_ascii_case("error") && !failed {
+                if !failed {
                     continue;
                 }
             }
@@ -399,7 +415,10 @@ async fn print_build_log(client: &ApiClient, function: &str, format: OutputForma
     );
     match logs.get("logs").and_then(|v| v.as_str()) {
         Some(text) if !text.trim().is_empty() => println!("{text}"),
-        _ => println!("{}", style::dim("No build output was recorded.")),
+        _ => println!(
+            "{}",
+            style::dim(crate::commands::deployments::NO_BUILD_OUTPUT)
+        ),
     }
     Ok(())
 }

@@ -1,9 +1,8 @@
 use anyhow::{Context, Result};
 use clap::Args;
-use futures_util::StreamExt;
 use serde::Deserialize;
 
-use crate::client::ApiClient;
+use crate::client::{ApiClient, segment};
 use crate::config;
 use crate::error::{ApiErrorDetail, CliError};
 use crate::output::OutputFormat;
@@ -11,7 +10,7 @@ use crate::style;
 
 #[derive(Debug, Args)]
 pub struct DeployArgs {
-    /// Function name (defaults to first function in zylora.toml).
+    /// Function name (needed when zylora.toml has more than one).
     #[arg(long)]
     pub function: Option<String>,
 
@@ -59,10 +58,22 @@ impl std::fmt::Display for DeployResponse {
 pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     let token = config::require_token()?;
     let project = config::load_project_config()?;
+    let root = config::find_project_file()?
+        .parent()
+        .context("zylora.toml has no folder")?
+        .to_path_buf();
     let client = ApiClient::new(token)?;
 
     // Resolve function name
     let (fn_name, fn_config) = resolve_function(&project, args.function.as_deref())?;
+    segment(&fn_name, "function name")?;
+
+    for note in crate::project::unsupported(fn_config) {
+        if note.fatal {
+            return Err(CliError::Usage(format!("Function '{fn_name}': {}", note.message)).into());
+        }
+        eprintln!("{}", style::warning(&note.message));
+    }
 
     let gpu_type = args.gpu.as_deref().unwrap_or(&fn_config.gpu_type);
     let timeout = args
@@ -92,7 +103,10 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     let bundle = if is_container {
         Vec::new()
     } else {
-        bundle_project(args.include_env_files)?
+        let requirements = (mode == "function")
+            .then_some(fn_config.requirements_file.as_deref())
+            .flatten();
+        bundle_project(&root, args.include_env_files, requirements)?
     };
     spinner.set_message("Uploading...");
 
@@ -110,7 +124,16 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
                     .unwrap_or(0)
                     .to_string(),
             );
+        if let Some(max) = fn_config.max_instances {
+            form = form.text("max_instances", max.to_string());
+        }
+        if let Some(secrets) = &fn_config.secrets {
+            form = form.text("secrets", serde_json::to_string(secrets)?);
+        }
         if is_container || is_dockerfile {
+            if let Some(concurrency) = fn_config.concurrency {
+                form = form.text("concurrency", concurrency.to_string());
+            }
             form = form
                 .text("mode", mode.to_string())
                 .text("port", fn_config.port.unwrap_or(8080).to_string())
@@ -167,14 +190,19 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     let deployment_id = deploy_resp["deployment_id"].as_str().unwrap_or("unknown");
 
     spinner.finish_and_clear();
-    eprintln!("{}", style::dim("Build logs:"));
-
-    // Stream build logs via SSE
-    stream_build_logs(&client, deployment_id).await?;
+    if is_dockerfile {
+        eprintln!("{}", style::dim("Build output:"));
+    } else if mode == "function" {
+        eprintln!(
+            "{}",
+            style::dim("No build step: packages are installed when an instance starts.")
+        );
+    }
 
     // Wait for the deployment to settle (Dockerfile builds take minutes).
     let wait_started = std::time::Instant::now();
     let mut last_status = String::new();
+    let mut shown = 0;
     let result: DeployResponse = loop {
         let current: DeployResponse = client
             .get(&format!("/v1/deployments/{deployment_id}"))
@@ -182,6 +210,9 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
         if current.status != last_status {
             eprintln!("{}", style::dim(&format!("  status: {}", current.status)));
             last_status = current.status.clone();
+        }
+        if is_dockerfile {
+            shown = print_new_output(&client, deployment_id, shown).await;
         }
         if !matches!(
             current.status.as_str(),
@@ -198,13 +229,13 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
         }
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     };
-    if result.status == "failed" {
+    // Why it failed, when there was no build output to show on the way.
+    if result.status == "failed" && shown == 0 {
         if let Ok(logs) = client
             .get::<serde_json::Value>(&format!("/v1/deployments/{deployment_id}/logs"))
             .await
         {
             if let Some(text) = logs["logs"].as_str().filter(|t| !t.is_empty()) {
-                eprintln!("{}", style::dim("Build output:"));
                 eprintln!("{text}");
             }
         }
@@ -248,228 +279,121 @@ pub async fn run(args: DeployArgs, format: OutputFormat) -> Result<()> {
     Ok(())
 }
 
-/// Resolve which function to deploy from the project config.
+/// Which function to deploy: the named one, or the only one.
 fn resolve_function<'a>(
     project: &'a config::ProjectConfig,
     name: Option<&str>,
 ) -> Result<(String, &'a config::FunctionConfig)> {
-    if let Some(name) = name {
-        let config = project
+    let names = || {
+        project
             .functions
-            .get(name)
-            .with_context(|| format!("Function '{name}' not found in zylora.toml"))?;
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if let Some(name) = name {
+        let config = project.functions.get(name).ok_or_else(|| {
+            CliError::NotFound(format!(
+                "Function '{name}' is not in zylora.toml (it has: {})",
+                names()
+            ))
+        })?;
         return Ok((name.to_string(), config));
     }
-
-    // Default to the first (or only) function
-    let (name, config) = project
-        .functions
-        .iter()
-        .next()
-        .context("No functions defined in zylora.toml")?;
-
-    if project.functions.len() > 1 {
-        eprintln!(
-            "{}",
-            style::warning(&format!(
-                "Multiple functions found. Deploying '{name}'. Use --function to specify."
-            ))
-        );
+    let mut functions = project.functions.iter();
+    match (functions.next(), functions.next()) {
+        (Some((name, config)), None) => Ok((name.clone(), config)),
+        (Some(_), Some(_)) => Err(CliError::Usage(format!(
+            "zylora.toml has more than one function ({}): choose one with --function",
+            names()
+        ))
+        .into()),
+        (None, _) => Err(CliError::Usage("No functions defined in zylora.toml".into()).into()),
     }
-
-    Ok((name.clone(), config))
 }
 
-/// Bundle the current project directory into a tar.gz byte vector.
-fn bundle_project(include_env_files: bool) -> Result<Vec<u8>> {
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
-
-    let cwd = std::env::current_dir()?;
-    let ignore_patterns = load_ignore_patterns(&cwd);
-
-    let mut buf = Vec::new();
-    let mut skipped = Vec::new();
-    {
-        let encoder = GzEncoder::new(&mut buf, Compression::fast());
-        let mut archive = tar::Builder::new(encoder);
-
-        let mut rules = Rules {
-            ignores: &ignore_patterns,
-            include_env_files,
-            skipped: &mut skipped,
-        };
-        add_files_to_tar(&cwd, &cwd, &mut rules, &mut archive)?;
-
-        let encoder = archive.into_inner()?;
-        encoder.finish()?;
-    }
-
-    if !skipped.is_empty() {
-        skipped.sort();
+/// Pack the project folder, saying which env files stayed behind.
+fn bundle_project(
+    root: &std::path::Path,
+    include_env_files: bool,
+    requirements: Option<&str>,
+) -> Result<Vec<u8>> {
+    let bundle = crate::bundle::build(root, include_env_files, requirements)?;
+    if !bundle.skipped.is_empty() {
         eprintln!(
             "{}",
             style::warning(&format!(
                 "Not uploaded, because they usually hold secrets: {}. Set values with `zy secrets set` \
                  or `[env]` in zylora.toml, or pass --include-env-files.",
-                skipped.join(", ")
+                bundle.skipped.join(", ")
             ))
         );
     }
-
-    Ok(buf)
-}
-
-/// What stays out of the bundle, and what was left out for being an env file.
-struct Rules<'a> {
-    ignores: &'a [String],
-    include_env_files: bool,
-    skipped: &'a mut Vec<String>,
-}
-
-/// `.env`, `.env.local`, `prod.env` and the like. Example files carry no real values.
-fn is_env_file(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let example = [".example", ".sample", ".template"]
-        .iter()
-        .any(|suffix| name.ends_with(suffix));
-    !example && (name == ".env" || name.starts_with(".env.") || name.ends_with(".env"))
-}
-
-/// Recursively add files to the tar archive, respecting ignore patterns.
-fn add_files_to_tar(
-    base: &std::path::Path,
-    dir: &std::path::Path,
-    rules: &mut Rules<'_>,
-    archive: &mut tar::Builder<flate2::write::GzEncoder<&mut Vec<u8>>>,
-) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let relative = path
-            .strip_prefix(base)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-
-        if should_ignore(&relative, rules.ignores) {
-            continue;
-        }
-        if !rules.include_env_files && is_env_file(&entry.file_name().to_string_lossy()) {
-            rules.skipped.push(relative);
-            continue;
-        }
-
-        if path.is_dir() {
-            add_files_to_tar(base, &path, rules, archive)?;
-        } else {
-            archive
-                .append_path_with_name(&path, &relative)
-                .with_context(|| format!("Failed to add {relative} to archive"))?;
-        }
+    if bundle.bytes.len() > crate::bundle::MAX_BYTES {
+        return Err(CliError::Api(ApiErrorDetail {
+            status: 413,
+            code: "payload_too_large".into(),
+            message: format!(
+                "The project archive is {} MB; the limit is {} MB",
+                bundle.bytes.len() / (1024 * 1024),
+                crate::bundle::MAX_BYTES / (1024 * 1024)
+            ),
+            hint: Some("Leave data and model files out with .zyloraignore".into()),
+            request_id: None,
+        })
+        .into());
     }
-    Ok(())
+    Ok(bundle.bytes)
 }
 
-fn load_ignore_patterns(dir: &std::path::Path) -> Vec<String> {
-    let ignore_file = dir.join(".zyloraignore");
-    if let Ok(content) = std::fs::read_to_string(ignore_file) {
-        content
-            .lines()
-            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-            .map(|l| l.trim().trim_end_matches('/').to_string())
-            .collect()
-    } else {
-        // Default ignores
-        vec![
-            ".git".into(),
-            "__pycache__".into(),
-            ".venv".into(),
-            "node_modules".into(),
-        ]
-    }
-}
-
-fn should_ignore(path: &str, patterns: &[String]) -> bool {
-    for pattern in patterns {
-        // Simple prefix/contains matching
-        if path.starts_with(pattern) || path.contains(&format!("/{pattern}")) {
-            return true;
-        }
-        // Glob-like extension matching (e.g., *.pyc)
-        if let Some(ext) = pattern.strip_prefix("*.") {
-            if path.ends_with(&format!(".{ext}")) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Stream SSE build logs from the engine.
-async fn stream_build_logs(client: &ApiClient, deployment_id: &str) -> Result<()> {
-    let resp = client
-        .get_stream(
-            &format!("/v1/deployments/{deployment_id}/logs/stream"),
-            "text/event-stream",
-        )
-        .await;
-
-    let resp = match resp {
-        Ok(r) if r.status().is_success() => r,
-        _ => {
-            // SSE not available - fall back to polling
-            eprintln!(
-                "{}",
-                style::dim("  (build log streaming not available - waiting for completion)")
-            );
-            return Ok(());
-        }
+/// Print what the build has written since last time; returns how much has been shown.
+async fn print_new_output(client: &ApiClient, deployment_id: &str, shown: usize) -> usize {
+    let Ok(logs) = client
+        .get::<serde_json::Value>(&format!("/v1/deployments/{deployment_id}/logs"))
+        .await
+    else {
+        return shown;
     };
-
-    let mut stream = resp.bytes_stream();
-    let mut buffer = String::new();
-
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.context("Stream error")?;
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
-
-        // Process complete SSE events
-        while let Some(pos) = buffer.find("\n\n") {
-            let event = buffer[..pos].to_string();
-            buffer = buffer[pos + 2..].to_string();
-
-            for line in event.lines() {
-                if let Some(data) = line.strip_prefix("data: ") {
-                    if data == "[DONE]" {
-                        return Ok(());
-                    }
-                    eprintln!("  {data}");
-                }
-            }
+    let text = logs["logs"].as_str().unwrap_or_default();
+    match new_output(text, shown) {
+        Some(new) => {
+            eprintln!("{}", new.trim_end());
+            text.len()
         }
+        None => shown,
     }
+}
 
-    Ok(())
+/// The part of `text` after the first `shown` bytes.
+fn new_output(text: &str, shown: usize) -> Option<&str> {
+    text.get(shown..).filter(|new| !new.trim().is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn project(functions: &str) -> config::ProjectConfig {
+        crate::project::parse(&format!("[project]\nname='p'\n{functions}")).unwrap()
+    }
+
     #[test]
-    fn env_files_are_recognised() {
-        for name in [".env", ".ENV", ".env.local", ".env.production", "prod.env"] {
-            assert!(is_env_file(name), "{name}");
-        }
-        for name in [
-            ".env.example",
-            ".env.sample",
-            "env.py",
-            "environment.yml",
-            ".envrc",
-        ] {
-            assert!(!is_env_file(name), "{name}");
-        }
+    fn a_project_with_two_functions_needs_a_choice() {
+        let two = project("[functions.b]\ngpu_type='l4'\n[functions.a]\ngpu_type='l4'\n");
+        let error = resolve_function(&two, None).unwrap_err().to_string();
+        assert!(error.contains("a, b"), "{error}");
+        assert_eq!(resolve_function(&two, Some("b")).unwrap().0, "b");
+        assert!(resolve_function(&two, Some("c")).is_err());
+        let one = project("[functions.a]\ngpu_type='l4'\n");
+        assert_eq!(resolve_function(&one, None).unwrap().0, "a");
+    }
+
+    #[test]
+    fn only_new_build_output_is_printed() {
+        assert_eq!(new_output("one\n", 0), Some("one\n"));
+        assert_eq!(new_output("one\ntwo\n", 4), Some("two\n"));
+        assert_eq!(new_output("one\n", 4), None);
+        assert_eq!(new_output("x", 9), None);
     }
 }

@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 
-use crate::client::ApiClient;
+use crate::client::{ApiClient, segment};
 use crate::config;
 use crate::output::OutputFormat;
 use crate::style;
@@ -218,6 +218,7 @@ pub async fn run(cmd: FunctionsCommand, format: OutputFormat, yes: bool) -> Resu
         }
 
         FunctionsCommand::Info { name } => {
+            segment(&name, "function name")?;
             let raw: serde_json::Value = client.get(&format!("/v1/functions/{name}")).await?;
             if format == OutputFormat::Table {
                 let detail: ApiFunction =
@@ -229,6 +230,7 @@ pub async fn run(cmd: FunctionsCommand, format: OutputFormat, yes: bool) -> Resu
         }
 
         FunctionsCommand::Region { name, set, mode } => {
+            segment(&name, "function name")?;
             let path = format!("/v1/functions/{name}/region");
             let setting: RegionSetting = match set {
                 None => client.get(&path).await?,
@@ -244,6 +246,7 @@ pub async fn run(cmd: FunctionsCommand, format: OutputFormat, yes: bool) -> Resu
         }
 
         FunctionsCommand::Delete { name } => {
+            segment(&name, "function name")?;
             let question = format!("Delete function '{name}'? This cannot be undone.");
             if !crate::contract::confirm(yes, &question, false)? {
                 eprintln!("Cancelled.");

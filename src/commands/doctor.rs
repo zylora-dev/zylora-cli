@@ -55,6 +55,11 @@ pub async fn run(format: OutputFormat) -> Result<()> {
     };
     let mut limits: Option<serde_json::Value> = None;
     if let Some(client) = &client {
+        if let Ok(status) = client.get::<serde_json::Value>("/v1/account/status").await {
+            if let Some(problem) = account_problem(&status) {
+                report.fail(problem);
+            }
+        }
         match client.get::<serde_json::Value>("/v1/auth/me").await {
             Ok(_) => report.ok(&format!(
                 "signed in, API reachable at {}",
@@ -80,9 +85,22 @@ pub async fn run(format: OutputFormat) -> Result<()> {
             Some(project)
         }
         Err(e) => {
-            report.fail(&format!("{e}"));
+            report.fail(&format!("{e:#}"));
             None
         }
+    };
+
+    let secrets: Option<Vec<String>> = match &client {
+        Some(client) => client
+            .get_list::<serde_json::Value>("/v1/secrets")
+            .await
+            .ok()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|s| s["name"].as_str().map(String::from))
+                    .collect()
+            }),
+        None => None,
     };
 
     if let Some(project) = project {
@@ -97,7 +115,15 @@ pub async fn run(format: OutputFormat) -> Result<()> {
         names.sort();
         for name in names {
             report.section(&format!("Function {name}"));
-            check_function(&mut report, &dir, &project.functions[name], limits.as_ref());
+            let function = &project.functions[name];
+            check_function(&mut report, &dir, function, limits.as_ref());
+            if let (Some(listed), Some(stored)) = (&function.secrets, &secrets) {
+                for secret in listed.iter().filter(|s| !stored.contains(s)) {
+                    report.fail(&format!(
+                        "no secret named {secret}: add it with `zy secrets set {secret}`"
+                    ));
+                }
+            }
         }
     }
 
@@ -115,6 +141,16 @@ pub async fn run(format: OutputFormat) -> Result<()> {
         println!("\nAll checks passed.");
     }
     Ok(())
+}
+
+/// What about the account itself stops runs from starting.
+fn account_problem(status: &serde_json::Value) -> Option<&'static str> {
+    if status["state"].as_str().is_some_and(|s| s != "active") {
+        return Some("the account is suspended: see https://app.zylora.dev");
+    }
+    (status["verification_required"].as_bool() == Some(true)).then_some(
+        "runs are refused until a card or UPI is verified: https://app.zylora.dev/billing",
+    )
 }
 
 fn check_function(
@@ -169,6 +205,21 @@ fn check_function(
         )),
     }
 
+    for note in crate::project::unsupported(f) {
+        if note.fatal {
+            report.fail(&note.message);
+        } else {
+            report.warn(&note.message);
+        }
+    }
+    if let Some(file) = f.requirements_file.as_deref() {
+        if mode == "function" && !dir.join(file).is_file() {
+            report.fail(&format!(
+                "requirements_file {file} not found in the project"
+            ));
+        }
+    }
+
     let Some(limits) = limits else {
         report.warn("plan limits unavailable; skipped plan checks");
         return;
@@ -202,5 +253,23 @@ fn check_function(
     }
     if f.model_cache && limits.get("model_cache").and_then(|v| v.as_bool()) == Some(false) {
         report.fail("model_cache is not included in your plan");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unverified_account_does_not_pass() {
+        let status = |v: serde_json::Value| account_problem(&v);
+        assert!(
+            status(serde_json::json!({"state": "active", "verification_required": true})).is_some()
+        );
+        assert!(status(serde_json::json!({"state": "suspended"})).is_some());
+        assert!(
+            status(serde_json::json!({"state": "active", "verification_required": false}))
+                .is_none()
+        );
     }
 }

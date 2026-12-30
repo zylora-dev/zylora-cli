@@ -23,10 +23,21 @@ struct Row {
     id: String,
     #[tabled(rename = "Mode")]
     mode: String,
+    #[tabled(rename = "Plan")]
+    plan: &'static str,
     #[tabled(rename = "Tested on GPU")]
     tested: &'static str,
     #[tabled(rename = "Summary")]
     summary: String,
+}
+
+/// Container and Dockerfile functions are paid features.
+fn plan_for(mode: &str) -> &'static str {
+    if mode == "function" {
+        "Free and up"
+    } else {
+        "Hacker and up"
+    }
 }
 
 pub fn run(command: TemplatesCommand, format: OutputFormat) -> Result<()> {
@@ -38,6 +49,7 @@ pub fn run(command: TemplatesCommand, format: OutputFormat) -> Result<()> {
                     let rows = templates.into_iter().map(|t| Row {
                         tested: if t.meta.gpu_tested { "yes" } else { "not yet" },
                         id: t.meta.id,
+                        plan: plan_for(&t.meta.mode),
                         mode: t.meta.mode,
                         summary: t.meta.summary,
                     });
@@ -56,9 +68,7 @@ pub fn run(command: TemplatesCommand, format: OutputFormat) -> Result<()> {
                     println!("{}", template.meta.summary);
                     println!();
                     println!("Mode:    {}", template.meta.mode);
-                    if template.meta.mode != "function" {
-                        println!("Plan:    Hacker or higher");
-                    }
+                    println!("Plan:    {}", plan_for(&template.meta.mode));
                     println!("GPUs:    {}", template.gpus.join(", "));
                     if !template.meta.gpu_tested {
                         println!("Status:  not yet tested on a real GPU");

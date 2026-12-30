@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::Args;
 use serde::{Deserialize, Serialize};
 
-use crate::client::ApiClient;
+use crate::client::{ApiClient, segment};
 use crate::config;
 use crate::output::OutputFormat;
 use crate::style;
@@ -48,6 +48,7 @@ impl std::fmt::Display for MetricsResponse {
 }
 
 pub async fn run(args: MetricsArgs, format: OutputFormat) -> Result<()> {
+    segment(&args.function, "function name")?;
     let token = config::require_token()?;
     let client = ApiClient::new(token)?;
 

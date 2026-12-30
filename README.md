@@ -34,7 +34,7 @@ zy invoke my-first-function --input '{"name": "world"}'
 | `zy templates list` | Browse built-in project templates |
 | `zy init` | Create a project, optionally from a template |
 | `zy deploy` | Deploy the current project |
-| `zy invoke` / `zy logs` | Run a function and read its logs |
+| `zy invoke` / `zy logs` | Run a function and read its runs. `zy logs NAME --run ID` shows what one run printed |
 | `zy functions`, `zy deployments` | Manage functions, choose a region, roll back |
 | `zy models` | Upload models, split traffic between versions |
 | `zy billing` | Credits and usage |
@@ -51,6 +51,14 @@ zy invoke my-first-function --input '{"name": "world"}'
 
 `zy <command> --help` lists every option.
 
+## zylora.toml
+
+A project with more than one function needs `zy deploy --function NAME`. What `[defaults]` sets applies to every function that does not set it.
+
+`secrets = ["HF_TOKEN"]` limits a function to those secrets. Without it, a function or Dockerfile deployment reads all your secrets, and a container deployment reads none. Secrets arrive as environment variables when an instance starts. Functions run on Python 3.12.
+
+`.zyloraignore` follows `.gitignore` rules. The project folder is the one holding `zylora.toml`, wherever in it you run `zy deploy`.
+
 `zy deploy` leaves `.env` files (`.env`, `.env.*`, `*.env`, except `.example`, `.sample` and `.template`) out of the upload, because they usually hold secrets. Use `zy secrets set` or `[env]` in `zylora.toml`, or pass `--include-env-files`.
 
 Guides and the full command reference are at [docs.zylora.dev](https://docs.zylora.dev/docs/cli). Changes per release are in [CHANGELOG.md](CHANGELOG.md).
@@ -63,11 +71,11 @@ zy models promote llama:v2 --traffic 10     # 10% of new runs, the rest stays
 zy models download llama:v2 --dir ./copy
 ```
 
-Name the model in `zylora.toml` (`model = "llama"`, or `"llama:v2"` to pin) and deploy: the files are in `/models` when your function starts. `push` takes weights with their config and tokenizer files (`--all` takes everything) and never takes hidden or `.env` files. Deleting a model needs `zy login`; API keys cannot delete.
+Name the model in `zylora.toml` (`model = "llama"`, or `"llama:v2"` to pin) and deploy: the files are in `/models` when your function starts. `push` takes weights with their config and tokenizer files (`--all` takes everything) and never takes hidden or `.env` files. Deleting a model needs `zy login` or a full-access API key.
 
 ## Scripts, CI and AI agents
 
-Set `ZYLORA_API_KEY` to an API key. `zy login` needs a browser, so it is not used here.
+Set `ZYLORA_API_KEY` to an API key. `zy login` needs a browser, so it is not used here. A key is taken from `ZYLORA_TOKEN` first, then `ZYLORA_API_KEY`, then your `zy login`.
 
 - `--output json` (or `yaml`): results go to stdout as data; progress and build logs go to stderr.
 - Errors go to stderr. With `--output json` they look like `{"error":{"code","message","status","hint","request_id","exit_code"}}`.

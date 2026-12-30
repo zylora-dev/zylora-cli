@@ -32,18 +32,20 @@ zy invoke my-fn --input '{"name":"x"}' # run it and print the result
 zy invoke my-fn --async --input '{}'   # returns a job id
 zy jobs get my-fn <job-id> --wait      # poll an async run
 zy logs my-fn                          # recent runs
+zy logs my-fn --run <id>               # one run: output, error, what it printed
 zy functions list | info <name> | region <name> | delete <name>
 zy deployments list <name>             # versions; `zy deployments rollback <name> --to 3`
 zy metrics <name>                      # runs, error rate, latency, cost
 zy gpus                                # GPU types, prices, availability
 zy instances                           # GPUs running now
-zy secrets set NAME VALUE              # available to functions as environment variables
+zy secrets set NAME VALUE              # environment variables in functions; containers must list them in `secrets`
 zy billing status | usage              # credits and spend
 zy models push ./dir --name m          # versioned model files, mounted into functions
 ```
 
 ## Rules worth knowing
 - A function is configured in `zylora.toml`; `zy doctor` checks it against your plan.
+- With several functions in one project, pass `zy deploy --function <name>`.
 - GPUs available depend on the plan. `zy gpus` shows prices; a 403 from deploy says what the plan lacks.
 - On a busy pool a run can be refused with exit code 7 and is not billed. Retry after a minute.
 - Never print or store secret values. `zy secrets list` shows names only.

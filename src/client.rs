@@ -50,6 +50,7 @@ impl ApiClient {
     fn build_client(token: &str, ipv4_only: bool) -> Result<Client> {
         let mut builder = Client::builder()
             .default_headers(Self::default_headers(token)?)
+            .connect_timeout(std::time::Duration::from_secs(20))
             .timeout(std::time::Duration::from_secs(900));
         if ipv4_only {
             builder = builder.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
@@ -213,13 +214,6 @@ impl ApiClient {
         self.handle_response(resp).await
     }
 
-    /// Open a streaming GET (server-sent events). Returns the raw response so the caller can read it.
-    pub async fn get_stream(&self, path: &str, accept: &str) -> reqwest::Result<Response> {
-        let url = format!("{}{path}", self.base_url);
-        self.send(self.client.get(url).header(reqwest::header::ACCEPT, accept))
-            .await
-    }
-
     // ── Internal ─────────────────────────────────────────────────────────────
 
     async fn request<B: serde::Serialize>(
@@ -282,6 +276,20 @@ impl ApiClient {
     }
 }
 
+/// A name or id that goes into a URL path. Anything that would lead somewhere else is refused.
+pub fn segment<'a>(value: &'a str, what: &str) -> Result<&'a str> {
+    let ok = !value.is_empty()
+        && value != "."
+        && value != ".."
+        && !value
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "/\\?#%".contains(c));
+    if ok {
+        return Ok(value);
+    }
+    Err(CliError::Usage(format!("'{value}' is not a {what}")).into())
+}
+
 /// Items from a list response: a bare array, or an object with a `data` array.
 pub fn list_from_value<T: DeserializeOwned>(value: serde_json::Value) -> Result<Vec<T>> {
     let items = match value {
@@ -298,6 +306,23 @@ pub fn list_from_value<T: DeserializeOwned>(value: serde_json::Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_cannot_leave_its_path() {
+        assert!(segment("my-fn_2.v", "function name").is_ok());
+        for bad in [
+            "",
+            "..",
+            "../auth/me",
+            "a/b",
+            "a?x=1",
+            "a#b",
+            "%2e%2e",
+            "a b",
+        ] {
+            assert!(segment(bad, "function name").is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn default_api_url() {

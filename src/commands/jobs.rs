@@ -3,8 +3,9 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use clap::Subcommand;
 
-use crate::client::ApiClient;
+use crate::client::{ApiClient, segment};
 use crate::config;
+use crate::error::{ApiErrorDetail, CliError};
 use crate::output::OutputFormat;
 use crate::style;
 
@@ -28,6 +29,29 @@ fn finished(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "timeout" | "cancelled")
 }
 
+/// The error a failed job ends the command with.
+fn failure(job: &serde_json::Value) -> Option<CliError> {
+    let status = job["status"].as_str()?;
+    if !matches!(status, "failed" | "timeout") {
+        return None;
+    }
+    let code = match job["error"]["code"].as_str() {
+        Some("oom") => "oom",
+        _ if status == "timeout" => "timeout",
+        _ => "function_error",
+    };
+    Some(CliError::Api(ApiErrorDetail {
+        status: 0,
+        code: code.into(),
+        message: job["error"]["message"]
+            .as_str()
+            .unwrap_or("The run failed")
+            .into(),
+        hint: None,
+        request_id: None,
+    }))
+}
+
 pub async fn run(cmd: JobsCommand, format: OutputFormat) -> Result<()> {
     let client = ApiClient::new(config::require_token()?)?;
     match cmd {
@@ -36,7 +60,11 @@ pub async fn run(cmd: JobsCommand, format: OutputFormat) -> Result<()> {
             job_id,
             wait,
         } => {
-            let path = format!("/v1/functions/{function}/invoke/{job_id}");
+            let path = format!(
+                "/v1/functions/{}/invoke/{}",
+                segment(&function, "function name")?,
+                segment(&job_id, "job id")?
+            );
             let deadline = std::time::Instant::now() + Duration::from_secs(600);
             let spinner = (wait && format == OutputFormat::Table).then(style::spinner);
             let job: serde_json::Value = loop {
@@ -70,13 +98,35 @@ pub async fn run(cmd: JobsCommand, format: OutputFormat) -> Result<()> {
                 if !job["output"].is_null() {
                     println!("Output:\n{}", serde_json::to_string_pretty(&job["output"])?);
                 }
-                if let Some(err) = job["error"].as_str() {
+                if let Some(err) = job["error"]["message"].as_str() {
                     println!("Error:    {err}");
                 }
             } else {
                 crate::output::print_json(&job, format)?;
             }
+            // A run that failed must not look like success to a script.
+            if let Some(error) = failure(&job) {
+                return Err(error.into());
+            }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_job_fails_the_command() {
+        let job =
+            serde_json::json!({"status": "failed", "error": {"code": "x", "message": "boom"}});
+        let error: anyhow::Error = failure(&job).unwrap().into();
+        assert_eq!(
+            crate::contract::exit_code(&error),
+            crate::contract::FUNCTION_FAILED
+        );
+        assert!(failure(&serde_json::json!({"status": "completed"})).is_none());
+        assert!(failure(&serde_json::json!({"status": "cancelled"})).is_none());
+    }
 }

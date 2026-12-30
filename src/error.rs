@@ -20,6 +20,10 @@ pub enum CliError {
     #[error("{0}")]
     Usage(String),
 
+    /// Something named on the command line does not exist (exit code 4).
+    #[error("{0}")]
+    NotFound(String),
+
     #[error("{0}")]
     Other(String),
 }

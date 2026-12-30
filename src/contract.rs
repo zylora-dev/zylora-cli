@@ -25,7 +25,9 @@ pub fn exit_code(error: &anyhow::Error) -> u8 {
             return match cli {
                 CliError::Api(api) => api_exit_code(api),
                 CliError::NotAuthenticated => AUTH,
-                CliError::ConfigNotFound { .. } | CliError::ProjectNotInitialized => NOT_FOUND,
+                CliError::ConfigNotFound { .. }
+                | CliError::ProjectNotInitialized
+                | CliError::NotFound(_) => NOT_FOUND,
                 CliError::Usage(_) => USAGE,
                 CliError::Other(_) => GENERAL,
             };
@@ -41,7 +43,9 @@ pub fn exit_code(error: &anyhow::Error) -> u8 {
 
 fn api_exit_code(api: &ApiErrorDetail) -> u8 {
     match api.code.as_str() {
-        "tier_limit" | "insufficient_credits" | "spend_cap_reached" => PAYMENT_OR_PLAN,
+        "tier_limit" | "insufficient_credits" | "spend_cap_reached" | "verification_required" => {
+            PAYMENT_OR_PLAN
+        }
         "function_error" | "oom" | "timeout" | "build_failed" | "bootstrap_failed" => {
             FUNCTION_FAILED
         }
@@ -52,7 +56,7 @@ fn api_exit_code(api: &ApiErrorDetail) -> u8 {
             401 | 403 => AUTH,
             402 => PAYMENT_OR_PLAN,
             404 => NOT_FOUND,
-            400 | 409 | 422 => INVALID,
+            400 | 409 | 413 | 422 => INVALID,
             429 | 502 | 503 | 504 => TRY_LATER,
             _ => GENERAL,
         },
@@ -151,6 +155,15 @@ mod tests {
         assert_eq!(exit_code(&api(401, "unauthorized")), AUTH);
         assert_eq!(exit_code(&api(403, "forbidden")), AUTH);
         assert_eq!(exit_code(&api(403, "tier_limit")), PAYMENT_OR_PLAN);
+        assert_eq!(
+            exit_code(&api(403, "verification_required")),
+            PAYMENT_OR_PLAN
+        );
+        assert_eq!(exit_code(&api(413, "payload_too_large")), INVALID);
+        assert_eq!(
+            exit_code(&CliError::NotFound("no model".into()).into()),
+            NOT_FOUND
+        );
         assert_eq!(
             exit_code(&api(402, "insufficient_credits")),
             PAYMENT_OR_PLAN

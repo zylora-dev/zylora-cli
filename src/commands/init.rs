@@ -3,6 +3,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use clap::Args;
 
+use crate::error::CliError;
+use crate::output::OutputFormat;
 use crate::{style, templates};
 
 #[derive(Debug, Args)]
@@ -41,7 +43,7 @@ pub struct InitArgs {
     pub port: u16,
 }
 
-pub async fn run(args: InitArgs) -> Result<()> {
+pub async fn run(args: InitArgs, format: OutputFormat) -> Result<()> {
     let cwd = std::env::current_dir().context("Cannot determine current directory")?;
 
     // Check if already initialized
@@ -57,27 +59,32 @@ pub async fn run(args: InitArgs) -> Result<()> {
     });
 
     if let Some(id) = &args.template {
-        return init_from_template(&cwd, id, &project_name, args.gpu.as_deref(), &args.set);
+        return init_from_template(
+            &cwd,
+            id,
+            &project_name,
+            args.gpu.as_deref(),
+            &args.set,
+            format,
+        );
     }
     let gpu = args.gpu.as_deref().unwrap_or("l4");
 
-    // Detect Python environment
+    // Functions run on Python 3.12; another local version is worth saying out loud.
     let python_version = detect_python_version();
-    let runtime = python_version
-        .as_ref()
-        .map(|v| clamp_runtime(v))
-        .unwrap_or_else(|| "python312".into());
+    let function_name = sanitize_name(&project_name);
+    let quoted_name = quoted(&project_name);
 
     // Generate zylora.toml
     let toml_content = if args.dockerfile {
         format!(
             r#"[project]
-name = "{project_name}"
+name = {quoted_name}
 
 [functions.{fn_name}]
 mode = "dockerfile"
 dockerfile = "Dockerfile"
-gpu_type = "{gpu}"
+gpu_type = {gpu}
 port = {port}
 health_path = "/health"
 invoke_path = "/"
@@ -85,19 +92,19 @@ timeout_seconds = 300
 min_instances = 0
 max_instances = 1
 "#,
-            fn_name = sanitize_name(&project_name),
-            gpu = gpu,
+            fn_name = function_name,
+            gpu = quoted(gpu),
             port = args.port,
         )
     } else if let Some(image) = &args.image {
         format!(
             r#"[project]
-name = "{project_name}"
+name = {quoted_name}
 
 [functions.{fn_name}]
 mode = "container"
-image = "{image}"
-gpu_type = "{gpu}"
+image = {image}
+gpu_type = {gpu}
 port = {port}
 # Arguments passed to the image, e.g. for llama.cpp:
 # command = ["--hf-repo", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "--hf-file", "qwen2.5-0.5b-instruct-q4_k_m.gguf", "--host", "0.0.0.0", "--port", "8080", "-ngl", "99"]
@@ -108,26 +115,27 @@ timeout_seconds = 300
 min_instances = 0
 max_instances = 1
 "#,
-            fn_name = sanitize_name(&project_name),
-            gpu = gpu,
+            fn_name = function_name,
+            image = quoted(image),
+            gpu = quoted(gpu),
             port = args.port,
         )
     } else {
         format!(
             r#"[project]
-name = "{project_name}"
+name = {quoted_name}
 
 [functions.{fn_name}]
-entry_point = "{entry_point}"
-gpu_type = "{gpu}"
-runtime = "{runtime}"
+entry_point = {entry_point}
+gpu_type = {gpu}
+runtime = "python312"
 timeout_seconds = 300
 min_instances = 0
 max_instances = 10
 "#,
-            fn_name = sanitize_name(&project_name),
-            entry_point = args.entry_point,
-            gpu = gpu,
+            fn_name = function_name,
+            entry_point = quoted(&args.entry_point),
+            gpu = quoted(gpu),
         )
     };
 
@@ -152,6 +160,10 @@ max_instances = 10
 
     write_ignore_file(&cwd)?;
 
+    if format != OutputFormat::Table {
+        let summary = serde_json::json!({ "project": project_name, "function": function_name });
+        return crate::output::print_json(&summary, format);
+    }
     println!(
         "{}",
         style::success(&format!("Project initialized: {project_name}"))
@@ -165,15 +177,13 @@ max_instances = 10
     println!("  1. Edit your function code");
     println!("  2. Run `zy deploy` to deploy");
 
-    if let Some(version) = &python_version {
-        let msg = if runtime == format!("python{version}")
-            || runtime == format!("python3.{}", version.split('.').nth(1).unwrap_or(""))
-        {
-            format!("  Detected Python {version}")
-        } else {
-            format!("  Detected Python {version} → using runtime {runtime} (latest supported)")
-        };
-        println!("{}", style::dim(&msg));
+    if let Some(version) = python_version.filter(|v| v != "3.12") {
+        println!(
+            "{}",
+            style::dim(&format!(
+                "  Your Python is {version}; functions run on Python 3.12."
+            ))
+        );
     }
 
     Ok(())
@@ -186,7 +196,6 @@ fn write_ignore_file(cwd: &Path) -> Result<()> {
 .venv/
 __pycache__/
 *.pyc
-.env
 .mypy_cache/
 .ruff_cache/
 node_modules/
@@ -211,14 +220,14 @@ fn init_from_template(
     project_name: &str,
     gpu: Option<&str>,
     set: &[String],
+    format: OutputFormat,
 ) -> Result<()> {
     let template = templates::find(id)?;
     // The name goes into TOML, so only the sanitised form is used.
     let name = sanitize_name(project_name);
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        anyhow::bail!("Pass --name using letters, digits and hyphens.");
-    }
-    let files = template.render(&name, &name, gpu, set)?;
+    let files = template
+        .render(&name, &name, gpu, set)
+        .map_err(|e| CliError::Usage(format!("{e:#}")))?;
 
     let mut created = Vec::new();
     let mut kept = Vec::new();
@@ -233,6 +242,16 @@ fn init_from_template(
     }
     write_ignore_file(cwd)?;
 
+    if format != OutputFormat::Table {
+        let summary = serde_json::json!({
+            "project": name,
+            "function": name,
+            "template": id,
+            "created": created,
+            "kept": kept,
+        });
+        return crate::output::print_json(&summary, format);
+    }
     println!(
         "{}",
         style::success(&format!("Project initialized from '{id}'"))
@@ -255,26 +274,6 @@ fn init_from_template(
     }
     println!("Next: run `zy deploy`.");
     Ok(())
-}
-
-/// Map a detected Python version string ("3.12", "3.14", …) to the closest
-/// supported Zylora runtime identifier. Versions newer than the latest
-/// supported runtime are clamped down to avoid a 400 from the engine.
-fn clamp_runtime(version: &str) -> String {
-    const SUPPORTED: &[(&str, &str)] = &[
-        ("3.10", "python310"),
-        ("3.11", "python311"),
-        ("3.12", "python312"),
-        ("3.13", "python313"),
-    ];
-    // Exact match first
-    for (v, rt) in SUPPORTED {
-        if version == *v {
-            return rt.to_string();
-        }
-    }
-    // Unknown / future version - clamp to latest supported
-    "python313".to_string()
 }
 
 /// Try to detect the Python version in the current environment.
@@ -300,20 +299,24 @@ fn detect_python_version() -> Option<String> {
     }
 }
 
-/// Sanitize a project name to a valid function name (lowercase, hyphens).
+/// Sanitize a project name to a valid function name: ASCII letters, digits and single hyphens.
 fn sanitize_name(name: &str) -> String {
-    name.to_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>()
-        .trim_matches('-')
-        .to_string()
+    let words = name
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let short: String = words.chars().take(48).collect();
+    match short.trim_end_matches('-') {
+        "" => "my-function".to_string(),
+        name => name.to_string(),
+    }
+}
+
+/// `value` as a TOML string, quotes included.
+fn quoted(value: &str) -> String {
+    toml::Value::String(value.to_string()).to_string()
 }
 
 #[cfg(test)]
@@ -325,5 +328,21 @@ mod tests {
         assert_eq!(sanitize_name("My Project"), "my-project");
         assert_eq!(sanitize_name("ml_pipeline_v2"), "ml-pipeline-v2");
         assert_eq!(sanitize_name("--test--"), "test");
+        assert_eq!(sanitize_name("dep é 日本 space"), "dep-space");
+        assert_eq!(sanitize_name("!!!"), "my-function");
+        assert_eq!(sanitize_name("日本"), "my-function");
+    }
+
+    #[test]
+    fn any_name_makes_a_project_file_that_parses() {
+        for name in [r#"a "quoted" name"#, r"back\slash", "日本\nline"] {
+            let text = format!(
+                "[project]\nname = {}\n[functions.{}]\ngpu_type = 'l4'\n",
+                quoted(name),
+                sanitize_name(name)
+            );
+            let project = crate::project::parse(&text).unwrap();
+            assert_eq!(project.project.name, name);
+        }
     }
 }

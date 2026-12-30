@@ -15,6 +15,7 @@ pub mod metrics;
 pub mod models;
 pub mod registry;
 pub mod reservations;
+pub mod runs;
 pub mod secrets;
 pub mod templates;
 
@@ -168,7 +169,7 @@ impl Cli {
             Command::Logout => auth::logout(format),
             Command::Whoami => auth::whoami(format).await,
             Command::Doctor => doctor::run(format).await,
-            Command::Init(args) => init::run(args).await,
+            Command::Init(args) => init::run(args, format).await,
             Command::Templates(cmd) => templates::run(cmd, format),
             Command::Deploy(args) => deploy::run(args, format).await,
             Command::Invoke(args) => invoke::run(args, format).await,

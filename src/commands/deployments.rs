@@ -2,10 +2,13 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use serde::Deserialize;
 
-use crate::client::ApiClient;
+use crate::client::{ApiClient, segment};
 use crate::config;
 use crate::output::OutputFormat;
 use crate::style;
+
+pub const NO_BUILD_OUTPUT: &str = "No build output. Function deploys have no build step: \
+packages are installed when an instance starts. What a run printed: zy logs <function> --run <id>";
 
 #[derive(Debug, Subcommand)]
 pub enum DeploymentsCommand {
@@ -75,6 +78,7 @@ pub async fn run(cmd: DeploymentsCommand, format: OutputFormat) -> Result<()> {
 
     match cmd {
         DeploymentsCommand::List { function } => {
+            segment(&function, "function name")?;
             let raw: Vec<serde_json::Value> = client
                 .get_list(&format!("/v1/functions/{function}/deployments"))
                 .await?;
@@ -94,17 +98,23 @@ pub async fn run(cmd: DeploymentsCommand, format: OutputFormat) -> Result<()> {
         }
 
         DeploymentsCommand::Logs { deployment_id } => {
+            segment(&deployment_id, "deployment id")?;
             let logs: serde_json::Value = client
                 .get(&format!("/v1/deployments/{deployment_id}/logs"))
                 .await?;
 
-            match (format, logs["logs"].as_str()) {
+            match (
+                format,
+                logs["logs"].as_str().filter(|t| !t.trim().is_empty()),
+            ) {
                 (OutputFormat::Table, Some(text)) => println!("{text}"),
+                (OutputFormat::Table, None) => println!("{}", style::dim(NO_BUILD_OUTPUT)),
                 _ => crate::output::print_json(&logs, format)?,
             }
         }
 
         DeploymentsCommand::Rollback { function, to } => {
+            segment(&function, "function name")?;
             let spinner = style::spinner();
             spinner.set_message(format!("Rolling back {function} to v{to}..."));
 

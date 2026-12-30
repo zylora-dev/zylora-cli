@@ -1,7 +1,7 @@
 //! `zy api`: one authenticated request, printed as JSON. For scripts and AI agents, and for
 //! reaching an endpoint the CLI has no command for yet.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::Args;
 use reqwest::Method;
 
@@ -69,7 +69,34 @@ pub async fn run(args: ApiArgs, format: OutputFormat) -> Result<()> {
     };
     crate::output::print_json(&value, format)?;
     if !status.is_success() {
-        bail!("HTTP {status}");
+        return Err(failure(status.as_u16(), &value).into());
     }
     Ok(())
+}
+
+/// The same error, and so the same exit code, as any other command gives.
+fn failure(status: u16, body: &serde_json::Value) -> crate::error::CliError {
+    let text = |key: &str| body["error"][key].as_str().map(String::from);
+    crate::error::CliError::Api(crate::error::ApiErrorDetail {
+        status,
+        code: text("code").unwrap_or_else(|| "unknown".into()),
+        message: text("message").unwrap_or_else(|| format!("HTTP {status}")),
+        hint: text("hint"),
+        request_id: text("request_id"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_codes_match_the_other_commands() {
+        let missing = serde_json::json!({"error": {"code": "not_found", "message": "no"}});
+        let error: anyhow::Error = failure(404, &missing).into();
+        assert_eq!(
+            crate::contract::exit_code(&error),
+            crate::contract::NOT_FOUND
+        );
+    }
 }

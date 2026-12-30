@@ -134,7 +134,7 @@ async fn find_id(client: &ApiClient, name: &str) -> Result<String> {
         .find(|r| r.name == name)
         .map(|r| r.id)
         .ok_or_else(|| {
-            crate::error::CliError::Usage(format!(
+            crate::error::CliError::NotFound(format!(
                 "no registry login named '{name}' (see: zy registry list)"
             ))
             .into()

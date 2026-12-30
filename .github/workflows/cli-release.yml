@@ -19,8 +19,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Both Linux builds go through cross: its older glibc lets the binary run on
+          # Ubuntu 20.04, Debian 11 and the like. A native build on ubuntu-latest needs 2.39.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+            cross: true
             archive: tar.gz
 
           - target: aarch64-unknown-linux-gnu
@@ -32,8 +35,10 @@ jobs:
             os: macos-latest
             archive: tar.gz
 
-          # aarch64-apple-darwin is not built: the macOS arm runner queues until it times out
-          # on our plan. Apple Silicon users run the x86_64 build through Rosetta.
+          # macos-latest is itself an arm64 runner, so this one is a native build.
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
 
           - target: x86_64-pc-windows-msvc
             os: windows-latest

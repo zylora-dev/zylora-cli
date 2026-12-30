@@ -4,15 +4,19 @@ Deploy Python functions and containers to serverless GPUs from your terminal.
 
 ## Install
 
-With Rust installed: `cargo install zy-cli` (the binary is `zy`).
+macOS and Linux:
 
-Or download a prebuilt binary:
+```sh
+curl -fsSL https://zylora.dev/install.sh | sh
+```
 
-Download the archive for your platform from the [releases page](https://github.com/zylora-dev/zylora-cli/releases), unpack it and put `zy` on your `PATH`.
+Windows (PowerShell):
 
-- Linux: x86_64 and aarch64
-- Windows: x86_64
-- macOS: x86_64 (Apple Silicon runs it through Rosetta)
+```powershell
+irm https://zylora.dev/install.ps1 | iex
+```
+
+With Rust installed, `cargo install zy-cli` also works (the binary is `zy`). Or download an archive from the [releases page](https://github.com/zylora-dev/zylora-cli/releases).
 
 ## Quick start
 

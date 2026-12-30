@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 (2026-12-30)
+
+- Fixed: the Linux x86_64 binary needed glibc 2.39, so it did not start on Ubuntu 22.04, Debian 12 and many Docker and CI images.
+- New native build for Apple Silicon.
+- New one-line install: `curl -fsSL https://zylora.dev/install.sh | sh`, or on Windows `irm https://zylora.dev/install.ps1 | iex`.
+
 ## 0.7.0 (2026-12-19)
 
 Most list and info commands were broken against the live API; this release fixes them and adds a few commands.

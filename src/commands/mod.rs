@@ -13,6 +13,7 @@ pub mod invoke;
 pub mod jobs;
 pub mod metrics;
 pub mod models;
+pub mod publish;
 pub mod registry;
 pub mod reservations;
 pub mod runs;
@@ -110,6 +111,10 @@ pub enum Command {
     #[command(subcommand)]
     Billing(billing::BillingCommand),
 
+    /// Publish a function as an API, and call published APIs.
+    #[command(subcommand)]
+    Publish(publish::PublishCommand),
+
     /// Reserved GPUs.
     #[command(subcommand)]
     Reservations(reservations::ReservationsCommand),
@@ -178,6 +183,7 @@ impl Cli {
             Command::Models(cmd) => models::run(cmd, format, yes).await,
             Command::Deployments(cmd) => deployments::run(cmd, format).await,
             Command::Billing(cmd) => billing::run(cmd, format).await,
+            Command::Publish(cmd) => publish::run(cmd, format, yes).await,
             Command::Reservations(cmd) => reservations::run(cmd, format, yes).await,
             Command::Registry(cmd) => registry::run(cmd, format, yes).await,
             Command::Secrets(cmd) => secrets::run(cmd, format, yes).await,

@@ -38,6 +38,7 @@ zy invoke my-first-function --input '{"name": "world"}'
 | `zy functions`, `zy deployments` | Manage functions, choose a region, roll back |
 | `zy models` | Upload models, split traffic between versions |
 | `zy billing` | Credits and usage |
+| `zy publish` | Publish a function as an API, and call published APIs |
 | `zy reservations` | Reserved GPUs |
 | `zy secrets` | Secrets your functions read |
 | `zy registry` | Saved logins for private container registries (`add`, `rotate`, `list`, `remove`). Set `registry_credential = "name"` next to `image` in `zylora.toml` for a private image. The token is read from a hidden prompt or stdin, never from an argument. |

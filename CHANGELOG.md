@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 (2027-01-01)
+
+New:
+
+- `zy publish`: publish a deployed function as an API (`submit`), manage your listings (`list`, `withdraw`, `warm`), find and call published APIs (`search`, `call`, `job`). Publishing is opening in stages; until your account is invited these answer "not found".
+
 ## 0.8.1 (2026-12-31)
 
 - Fixed: `zy models list` and `zy models versions` with `--output json` or `yaml` print the API's objects (sizes in bytes), not the table's text.

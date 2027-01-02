@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0 (2027-01-02)
+
+- `zy functions region NAME --set` now takes one country (`usa`, `ca`, `cz`, `fr`, `is`, `nl`, `no`, `ro`, `se`, `au`, `in`, `jp`) as well as a continent.
+- Templates suggest newer models: `vllm` starts with Qwen 3.5 and now runs vLLM 0.36.0.
+
 ## 0.9.1 (2027-01-02)
 
 - `zy gpus` shows the memory of the new `a40`, `rtx_a6000` and `rtx_pro_6000` GPUs.

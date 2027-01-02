@@ -3,7 +3,7 @@ name = "{{project}}"
 
 [functions.{{function}}]
 mode = "container"
-image = "vllm/vllm-openai:v0.35.0"
+image = "vllm/vllm-openai:v0.36.0"
 gpu_type = "{{gpu}}"
 port = 8000
 command = ["--model", "{{model}}", "--served-model-name", "{{model}}", "--host", "0.0.0.0", "--port", "8000", "--max-model-len", "{{max_model_len}}"]

@@ -1,6 +1,6 @@
 [template]
 id = "vllm"
-version = "1.0.0"
+version = "1.1.0"
 title = "vLLM server"
 summary = "OpenAI-compatible chat API for a Hugging Face model, served by vLLM."
 category = "llm"
@@ -14,49 +14,37 @@ gpu = ["l4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
 [[params]]
 name = "model"
 description = "Hugging Face model id (must be public and fit in the GPU's memory)"
-default = "Qwen/Qwen2.5-1.5B-Instruct"
+default = "Qwen/Qwen3.5-4B"
 
 [[params.options]]
-value = "Qwen/Qwen2.5-1.5B-Instruct"
-label = "Qwen 2.5 1.5B Instruct"
-note = "Small and fast. Tested on L4."
-min_vram_gb = 8
-
-[[params.options]]
-value = "Qwen/Qwen2.5-7B-Instruct"
-label = "Qwen 2.5 7B Instruct"
-note = "Good general chat model"
-min_vram_gb = 24
-
-[[params.options]]
-value = "Qwen/Qwen2.5-Coder-7B-Instruct"
-label = "Qwen 2.5 Coder 7B Instruct"
-note = "Code completion and chat"
-min_vram_gb = 24
-
-[[params.options]]
-value = "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B"
-label = "DeepSeek R1 Distill Qwen 7B"
-note = "Reasoning model; writes its thinking before the answer"
-min_vram_gb = 24
-
-[[params.options]]
-value = "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B"
-label = "DeepSeek R1 Distill Qwen 14B"
-note = "Stronger reasoning; needs a 40 GB or larger GPU"
-min_vram_gb = 40
-
-[[params.options]]
-value = "microsoft/Phi-3.5-mini-instruct"
-label = "Phi 3.5 mini Instruct"
-note = "3.8B, strong for its size"
+value = "Qwen/Qwen3.5-4B"
+label = "Qwen 3.5 4B"
+note = "Small, cheapest to run"
 min_vram_gb = 12
 
 [[params.options]]
-value = "HuggingFaceTB/SmolLM2-1.7B-Instruct"
-label = "SmolLM2 1.7B Instruct"
-note = "Very small, cheapest to run"
-min_vram_gb = 8
+value = "Qwen/Qwen3.5-9B"
+label = "Qwen 3.5 9B"
+note = "Good general chat"
+min_vram_gb = 40
+
+[[params.options]]
+value = "openai/gpt-oss-20b"
+label = "gpt-oss 20B"
+note = "Reasoning and tool use"
+min_vram_gb = 24
+
+[[params.options]]
+value = "google/gemma-4-12B-it"
+label = "Gemma 4 12B"
+note = "Google, Apache 2.0"
+min_vram_gb = 40
+
+[[params.options]]
+value = "Qwen/Qwen3.8-27B"
+label = "Qwen 3.8 27B"
+note = "Strong on one GPU"
+min_vram_gb = 80
 
 [[params]]
 name = "max_model_len"

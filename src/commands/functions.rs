@@ -23,8 +23,12 @@ pub enum FunctionsCommand {
         /// Function name or ID.
         name: String,
 
-        /// auto, us, eu or asia. Leave out to show the current setting.
-        #[arg(long, value_parser = ["auto", "us", "eu", "asia"])]
+        /// auto, a continent (us, eu, asia) or a country (usa, ca, cz, fr, is, nl, no, ro, se, au,
+        /// in, jp). Leave out to show the current setting.
+        #[arg(long, value_parser = [
+            "auto", "us", "eu", "asia", "usa", "ca", "cz", "fr", "is", "nl", "no", "ro", "se",
+            "au", "in", "jp",
+        ])]
         set: Option<String>,
 
         /// prefer: use the region first, then anywhere. only: never leave it.

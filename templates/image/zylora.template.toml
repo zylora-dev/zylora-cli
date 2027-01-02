@@ -1,6 +1,6 @@
 [template]
 id = "image"
-version = "1.0.0"
+version = "1.1.0"
 title = "Image generation (SDXL)"
 summary = "Generate images from a text prompt with Stable Diffusion XL."
 category = "image"
@@ -15,6 +15,12 @@ gpu = ["l4", "rtx4090", "l40s", "a100_40gb", "a100_80gb", "h100"]
 name = "model"
 description = "Hugging Face text-to-image model with fp16 weights"
 default = "stabilityai/stable-diffusion-xl-base-1.0"
+
+[[params.options]]
+value = "stabilityai/stable-diffusion-xl-base-1.0"
+label = "Stable Diffusion XL"
+note = "Ready today"
+min_vram_gb = 16
 
 [[files]]
 path = "zylora.toml"

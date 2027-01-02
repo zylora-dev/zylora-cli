@@ -31,7 +31,8 @@ fn memory_gb(gpu: &str) -> Option<u32> {
     Some(match gpu {
         "t4" => 16,
         "l4" | "rtx4090" => 24,
-        "l40s" => 48,
+        "l40s" | "a40" | "rtx_a6000" => 48,
+        "rtx_pro_6000" => 96,
         "a100_40gb" => 40,
         "a100_80gb" | "h100" => 80,
         "h200" => 141,

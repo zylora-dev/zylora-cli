@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 (2027-01-02)
+
+- `zy gpus` shows the memory of the new `a40`, `rtx_a6000` and `rtx_pro_6000` GPUs.
+
 ## 0.9.0 (2027-01-01)
 
 New:
